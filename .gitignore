@@ -1,0 +1,28 @@
+# Rust
+target/
+
+# wasm-pack output (generated from the Rust crate)
+pkg/
+
+# Node / Vite
+node_modules/
+dist/
+*.tsbuildinfo
+*.log
+
+# Environment
+.env
+*.local
+
+# Test coverage
+coverage/
+
+# Editor / OS
+.vscode/
+.idea/
+.vs/
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings
+.claude/settings.local.json
