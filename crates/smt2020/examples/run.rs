@@ -1,5 +1,6 @@
-//! Runs an SMT2020 dataset and prints the fab and queue time reports. With a
-//! strategy file (`docs/strategy.md`), every tool group ranks its lots by it.
+//! Runs an SMT2020 dataset and prints the fab, product, area and queue time
+//! reports as CSV. With a strategy file (`docs/strategy.md`), every tool group
+//! ranks its lots by it.
 //!
 //! ```text
 //! cargo run --release -p smt2020 --example run -- "<AutoSched model folder>" <days> [<warm-up days> [<seed> [<strategy file>]]]
@@ -34,7 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         run.transitions(),
         run.transitions() as f64 / seconds / 1e6
     );
-    print!("{}", run.report(Report::Fab));
-    print!("{}", run.report(Report::QueueTimes));
+    for report in [Report::Fab, Report::Products, Report::Areas, Report::QueueTimes] {
+        print!("{}", run.report(report));
+    }
     Ok(())
 }

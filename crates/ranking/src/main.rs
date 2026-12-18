@@ -1,14 +1,17 @@
 //! Ranks a strategy submitted through the repository's "Strategy" issue form,
-//! in two steps so that runs of several submissions can overlap:
+//! in two steps so that runs of several submissions can overlap, and scores a
+//! strategy file the same way for anyone:
 //!
 //! ```text
 //! ranking score <issue.json> <entry.json>
 //! ranking enter <entry.json> <leaderboard.json>
+//! ranking evaluate <strategy.json>
 //! ```
 //!
-//! `score` runs the issue's strategy on the ranked scenario and writes its
-//! leaderboard entry; a strategy that cannot be ranked writes no entry, and
-//! the comment that answers the issue is printed instead. `issue.json` is what
+//! `score` runs the issue's strategy on the ranked scenario, once with each
+//! seed and all at once, and writes its leaderboard entry; a strategy that
+//! cannot be ranked writes no entry, and the comment that answers the issue is
+//! printed instead. `issue.json` is what
 //! `gh issue view <number> --json number,author,body,updatedAt` prints.
 //!
 //! `enter` enters the entry in the leaderboard (a missing one starts empty),
@@ -16,7 +19,12 @@
 //! quick, so the leaderboard can be read, entered and published again when
 //! another run published first.
 //!
-//! The exit status is non-zero only when a step cannot be made at all.
+//! `evaluate` scores a strategy file as `score` does and prints the scenario,
+//! whether the fab keeps flowing and the score, every run included, as JSON.
+//! Strategies written by programs can so be scored exactly as ranked.
+//!
+//! The exit status is non-zero only when a step cannot be made at all, and
+//! when `evaluate` is given a strategy that cannot be ranked.
 
 mod leaderboard;
 mod submission;
@@ -25,13 +33,15 @@ use std::error::Error;
 use std::path::Path;
 use std::process::ExitCode;
 
+use serde::Serialize;
 use smt2020::{Column, Config, Dataset, Report, SimTime, Simulation, Strategy};
 
-use leaderboard::{Entry, Leaderboard, Placement, Scenario};
+use leaderboard::{Entry, Leaderboard, Placement, Run, Scenario, Score};
 use submission::{Issue, Submission};
 
 const USAGE: &str = "usage: ranking score <issue.json> <entry.json>\n       \
-                     ranking enter <entry.json> <leaderboard.json>";
+                     ranking enter <entry.json> <leaderboard.json>\n       \
+                     ranking evaluate <strategy.json>";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -39,6 +49,7 @@ fn main() -> ExitCode {
     let done = match arguments.as_slice() {
         ["score", issue, entry] => score(Path::new(issue), Path::new(entry)),
         ["enter", entry, leaderboard] => enter(Path::new(entry), Path::new(leaderboard)),
+        ["evaluate", strategy] => evaluate(Path::new(strategy)),
         _ => Err(USAGE.into()),
     };
     match done {
@@ -61,26 +72,39 @@ fn score(issue: &Path, entry: &Path) -> Result<String, Box<dyn Error>> {
         Ok(submission) => submission,
         Err(problem) => return Ok(refusal(&problem)),
     };
-    let scenario = Scenario::ranked();
-    let dataset = Dataset::hvlm()?;
-    let score = run(&dataset, submission.strategy, &scenario)?;
-    // With no lot finished, the means are not numbers, which an entry cannot hold.
-    if score.cycle_time_days.is_nan() {
-        return Ok(refusal("No lot finished in the scored weeks: the fab stopped under this strategy."));
-    }
+    let score = match score_on(&Scenario::ranked(), &submission.strategy)? {
+        Ok(score) => score,
+        Err(problem) => return Ok(refusal(&problem)),
+    };
     let scored = Entry {
         name: submission.name,
         author: issue.author.login,
         issue: issue.number,
         submitted: issue.updated_at,
-        queue_time_violated_percent: score.violated_percent,
-        queue_times: score.queue_times,
-        cycle_time_days: score.cycle_time_days,
-        on_time_percent: score.on_time_percent,
+        score,
         strategy: submission.json,
     };
     std::fs::write(entry, serde_json::to_string(&scored)?)?;
     Ok(String::new())
+}
+
+/// What `evaluate` prints.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Evaluation {
+    scenario: Scenario,
+    flows: bool,
+    #[serde(flatten)]
+    score: Score,
+}
+
+/// Scores a strategy file on the ranked scenario and returns the evaluation as JSON.
+fn evaluate(strategy: &Path) -> Result<String, Box<dyn Error>> {
+    let strategy = Strategy::from_json(&std::fs::read_to_string(strategy)?)?;
+    let scenario = Scenario::ranked();
+    let score = score_on(&scenario, &strategy)??;
+    let flows = score.cycle_time_days <= scenario.cycle_time_limit_days;
+    Ok(serde_json::to_string_pretty(&Evaluation { scenario, flows, score })? + "\n")
 }
 
 /// Enters the entry in the leaderboard and returns the comment that answers its issue.
@@ -94,7 +118,7 @@ fn enter(entry: &Path, leaderboard: &Path) -> Result<String, Box<dyn Error>> {
     if board.scenario != Scenario::ranked() {
         return Err("the leaderboard was ranked on another scenario".into());
     }
-    let result = result_in_words(&entry);
+    let result = result_in_words(&entry.score, board.scenario.seeds.len());
     let clogs = if board.scenario.flows(&entry) {
         String::new()
     } else {
@@ -117,20 +141,35 @@ fn enter(entry: &Path, leaderboard: &Path) -> Result<String, Box<dyn Error>> {
     })
 }
 
-struct Score {
-    violated_percent: f64,
-    queue_times: u64,
-    cycle_time_days: f64,
-    on_time_percent: f64,
+/// Runs `strategy` on the scenario with each of its seeds, all at once, and
+/// scores it; the problem if no lot finished in a run, which then has no
+/// mean cycle time.
+fn score_on(scenario: &Scenario, strategy: &Strategy) -> smt2020::Result<Result<Score, String>> {
+    let dataset = Dataset::hvlm()?;
+    let dataset = &dataset;
+    let runs: Vec<Run> = std::thread::scope(|scope| {
+        let runs: Vec<_> =
+            scenario.seeds.iter().map(|&seed| scope.spawn(move || run(dataset, strategy, scenario, seed))).collect();
+        runs.into_iter()
+            .map(|run| run.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect::<smt2020::Result<_>>()
+    })?;
+    if let Some(stopped) = runs.iter().find(|run| run.cycle_time_days.is_nan()) {
+        return Ok(Err(format!(
+            "No lot finished in the scored weeks of the run with seed {}: the fab stopped under this strategy.",
+            stopped.seed
+        )));
+    }
+    Ok(Ok(Score::of(runs)))
 }
 
-/// Runs `strategy` on the scenario. Its score counts the queue times since
-/// the warm-up up to the last week, which ends the run.
-fn run(dataset: &Dataset, strategy: Strategy, scenario: &Scenario) -> smt2020::Result<Score> {
+/// Runs `strategy` on the scenario with `seed`. The run counts the queue
+/// times since the warm-up up to the last week, which ends it.
+fn run(dataset: &Dataset, strategy: &Strategy, scenario: &Scenario, seed: u64) -> smt2020::Result<Run> {
     let config = Config {
-        seed: scenario.seed,
+        seed,
         warmup: SimTime::from_days(scenario.warmup_days),
-        strategy: Some(strategy),
+        strategy: Some(strategy.clone()),
         ..Config::default()
     };
     let run = Simulation::new(dataset, &config, |_| {})?.run(SimTime::from_days(scenario.days))?;
@@ -140,22 +179,28 @@ fn run(dataset: &Dataset, strategy: Strategy, scenario: &Scenario) -> smt2020::R
         Some(Column::Float(values)) => values[0],
         _ => unreachable!("the fab report has the column {column} of numbers"),
     };
-    let violated_percent = match week.queue_times {
+    let queue_time_violated_percent = match week.queue_times {
         0 => 0.0,
         all => 100.0 * week.queue_time_violations as f64 / all as f64,
     };
-    Ok(Score {
-        violated_percent,
+    Ok(Run {
+        seed,
+        queue_time_violated_percent,
         queue_times: week.queue_times,
         cycle_time_days: first("cycle_time_mean_days"),
         on_time_percent: first("on_time_percent"),
     })
 }
 
-fn result_in_words(entry: &Entry) -> String {
+fn result_in_words(score: &Score, runs: usize) -> String {
     format!(
-        "{:.2} % of {} critical queue times violated, a mean cycle time of {:.2} days and {:.1} % of lots on time",
-        entry.queue_time_violated_percent, entry.queue_times, entry.cycle_time_days, entry.on_time_percent
+        "{:.2} % (standard deviation {:.2}) of the critical queue times violated over {runs} runs of {} in all, \
+         a mean cycle time of {:.2} days and {:.1} % of lots on time",
+        score.queue_time_violated_percent,
+        score.queue_time_violated_sd,
+        score.queue_times,
+        score.cycle_time_days,
+        score.on_time_percent
     )
 }
 
@@ -186,12 +231,12 @@ mod tests {
 
     /// Runs the SMT2020 rules on the ranked scenario.
     #[test]
-    #[ignore = "takes about two minutes"]
+    #[ignore = "takes a few minutes"]
     fn the_cycle_time_limit_is_a_fifth_over_the_rules() {
-        let dataset = Dataset::hvlm().unwrap();
         let scenario = Scenario::ranked();
         let no_keys = Strategy::from_json(r#"{ "nodes": [], "keys": [] }"#).unwrap();
-        let rules = run(&dataset, no_keys, &scenario).unwrap();
+        let rules = score_on(&scenario, &no_keys).unwrap().unwrap();
+        println!("{}", serde_json::to_string_pretty(&rules).unwrap());
         assert_eq!((1.2 * rules.cycle_time_days * 100.0).round() / 100.0, scenario.cycle_time_limit_days);
     }
 }

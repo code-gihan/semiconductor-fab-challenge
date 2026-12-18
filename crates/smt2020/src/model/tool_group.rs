@@ -1,13 +1,15 @@
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use des_engine::SimTime;
 use devs::{Atomic, Outbox, Port};
 
 use super::dispatch::{Offer, Selection, Selector, Waiting};
-use super::{FabData, FabMessage, Job};
+use super::{FabData, FabMessage, Floor, Job};
 use crate::dataset::Wake;
 use crate::lot::Lot;
+use crate::strategy::Strategy;
 
 /// Input port: lots arriving at the tool group.
 pub(crate) const ARRIVAL: Port = 0;
@@ -52,10 +54,13 @@ fn is_dedicated(lot: &Lot) -> bool {
 /// process it and finds a job, in the order of the group's wake rule and then
 /// of the time they offered (the longest idle first). A tool that still holds
 /// a job (a cascading tool) chooses only when it offers, and offers anew once
-/// it is idle. Hence no idle offering tool ever has a job it could take.
-/// Assignments take no time.
+/// it is idle. Hence no idle offering tool ever has a job it could take,
+/// unless the strategy holds it: a lot held before may be free to start by
+/// now, so the idle tools that may process an arriving lot choose, in the
+/// same order, until one finds nothing to start. Assignments take no time.
 pub(crate) struct ToolGroup {
     data: Arc<FabData>,
+    floor: Rc<Floor>,
     group: usize,
     now: SimTime,
     arrivals: u64,
@@ -71,10 +76,11 @@ pub(crate) struct ToolGroup {
 }
 
 impl ToolGroup {
-    pub fn new(data: Arc<FabData>, group: usize) -> Self {
+    pub fn new(data: Arc<FabData>, floor: Rc<Floor>, group: usize) -> Self {
         let tools = data.dataset.tool_groups[group].tools.len();
         ToolGroup {
             data,
+            floor,
             group,
             now: SimTime::ZERO,
             arrivals: 0,
@@ -102,7 +108,7 @@ impl ToolGroup {
     }
 
     fn selector(&self, tool: usize, offer: Offer) -> Selector<'_> {
-        Selector::new(&self.data, self.group, tool as u32, offer, self.now)
+        Selector::new(&self.data, &self.floor, self.group, tool as u32, offer, self.now)
     }
 
     /// Lets offering `tool` select a job and assigns it; false if it found none.
@@ -122,6 +128,7 @@ impl ToolGroup {
             }
         };
         self.dedicated -= job.lots().iter().filter(|lot| is_dedicated(lot)).count();
+        job.lots().iter().for_each(|lot| self.floor.leave(self.group, lot));
         self.set_offer(tool, None);
         self.assignments.push((assign_port(tool), FabMessage::Job(job)));
         true
@@ -184,12 +191,17 @@ impl Atomic<FabMessage> for ToolGroup {
                 lot.arrived = now;
                 self.arrivals += 1;
                 self.dedicated += usize::from(is_dedicated(&lot));
+                self.floor.arrive(self.group, &lot);
                 self.queue.push(Waiting { lot: lot.clone(), seq: self.arrivals });
-                // No idle offering tool had a job before the arrival, so the
-                // first tool that finds one takes the lot, and the others find none.
+                // Without a hold no idle offering tool had a job before the
+                // arrival, so the first tool that finds one takes the lot, and
+                // the others find none. With a hold, a tool that may process
+                // the lot and finds nothing holds the lot and every other.
+                let holds = self.data.strategy.as_ref().is_some_and(Strategy::holds);
                 let mut after = None;
                 while let Some(key) = self.next_to_wake(&lot, after) {
-                    if self.dispatch(key.2) {
+                    let started = self.dispatch(key.2);
+                    if (started && !holds) || (!started && holds) {
                         break;
                     }
                     after = Some(key);

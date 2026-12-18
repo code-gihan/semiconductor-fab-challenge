@@ -11,7 +11,8 @@
 //! * [`Mes`] tracks lots along their routes: critical queue time segments,
 //!   lot-to-lens dedications, sampling, rework and completion.
 //! * [`Transport`] delays lots by the travel time between tool group locations.
-//! * [`ToolGroup`] queues lots and dispatches them to its tools.
+//! * [`ToolGroup`] queues lots and dispatches them to its tools. The tool
+//!   groups read each other's queues from the [`Floor`].
 //! * [`Equipment`] sets up, loads, processes (table, cascade or batch) and
 //!   unloads, and is subject to breakdowns and preventive maintenance.
 //! * [`Transducer`] is the experimental frame: lot releases and completions,
@@ -19,6 +20,7 @@
 
 mod dispatch;
 mod equipment;
+mod floor;
 mod mes;
 mod release;
 mod tool_group;
@@ -26,6 +28,7 @@ mod transducer;
 mod transport;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use des_engine::SimTime;
@@ -38,6 +41,7 @@ use crate::times;
 use dispatch::Offer;
 
 pub(crate) use equipment::{Equipment, ToolState, ToolStatistics};
+pub(crate) use floor::Floor;
 pub(crate) use mes::{Mes, StepStatistics};
 pub(crate) use release::Release;
 pub(crate) use tool_group::{QueueIntegral, ToolGroup};
@@ -113,15 +117,11 @@ impl QueueTimeRecord {
 pub(crate) struct FabData {
     pub dataset: Dataset,
     pub routes: Vec<RouteData>,
-    pub ranking: Ranking,
-}
-
-/// How the tool groups order their waiting lots.
-pub(crate) enum Ranking {
-    /// The ranking criteria of each tool group.
-    Criteria(Vec<Vec<Rank>>),
-    /// One strategy for every tool group.
-    Strategy(Strategy),
+    /// The ranking criteria of each tool group, which order its waiting lots
+    /// unless the strategy does.
+    pub ranks: Vec<Vec<Rank>>,
+    /// The strategy of every tool group, if it orders or holds lots.
+    pub strategy: Option<Strategy>,
 }
 
 /// Quantities derived from a product's route.
@@ -173,8 +173,9 @@ impl SegmentShare {
 pub type FlowFactors = HashMap<(String, String), f64>;
 
 impl FabData {
-    /// The data of `dataset`, its tool groups ranking lots by `strategy` or
-    /// else by `ranks` or else by their own criteria.
+    /// The data of `dataset`, its tool groups ordering lots by `strategy` or
+    /// else by `ranks` or else by their own criteria, and holding the lots
+    /// `strategy` holds.
     pub fn new(
         dataset: &Dataset,
         ranks: Option<&[Rank]>,
@@ -213,17 +214,13 @@ impl FabData {
                 }
             })
             .collect();
-        let ranking = match strategy {
-            Some(strategy) => Ranking::Strategy(strategy.clone()),
-            None => Ranking::Criteria(
-                dataset
-                    .tool_groups
-                    .iter()
-                    .map(|group| ranks.map_or_else(|| group.ranks.clone(), <[Rank]>::to_vec))
-                    .collect(),
-            ),
-        };
-        FabData { dataset: dataset.clone(), routes, ranking }
+        let ranks = dataset
+            .tool_groups
+            .iter()
+            .map(|group| ranks.map_or_else(|| group.ranks.clone(), <[Rank]>::to_vec))
+            .collect();
+        let strategy = strategy.filter(|strategy| strategy.orders() || strategy.holds()).cloned();
+        FabData { dataset: dataset.clone(), routes, ranks, strategy }
     }
 
     pub fn step(&self, lot: &Lot) -> &StepSpec {
@@ -328,13 +325,14 @@ pub(crate) fn fab(data: &Arc<FabData>, seed: u64) -> Coupled<FabMessage> {
     let mes = root.add_atomic(Mes::new(data.clone(), seed));
     let transport = root.add_atomic(Transport::new(data.clone(), seed));
     let transducer = root.add_atomic(Transducer::new(data));
+    let floor = Rc::new(Floor::new(data.dataset.tool_groups.len()));
     root.couple(release, release::OUT, mes, mes::RELEASED);
     root.couple(mes, mes::MOVE, transport, transport::IN);
     root.couple(mes, mes::RECORD, transducer, transducer::IN);
 
     for (group, spec) in data.dataset.tool_groups.iter().enumerate() {
         let mut cell = Coupled::new();
-        let tool_group = cell.add_atomic(ToolGroup::new(data.clone(), group));
+        let tool_group = cell.add_atomic(ToolGroup::new(data.clone(), floor.clone(), group));
         cell.couple_input(CELL_ARRIVAL, tool_group, tool_group::ARRIVAL);
         for tool in 0..spec.tools.len() {
             let equipment = cell.add_atomic(Equipment::new(data.clone(), group, tool, seed));

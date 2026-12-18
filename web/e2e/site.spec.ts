@@ -56,6 +56,7 @@ test.describe('the site', () => {
       /setup_hours, smallest first$/,
       /qtcr, smallest first$/,
       /cr, smallest first$/,
+      /Hold while…$/,
     ])
     await expect(formula(editor, 'cr')).toHaveText('due_hours / work_left_hours')
 
@@ -71,7 +72,7 @@ test.describe('the site', () => {
     const fab = page.locator('#fab')
     await editor.getByLabel('Start from').selectOption('SMT2020 rules')
     await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order'])
-    await expect(fab.getByText('No key: each tool group keeps its own SMT2020 rule.')).toBeVisible()
+    await expect(fab.getByText('No key: each tool group keeps its own SMT2020 rule', { exact: true })).toBeVisible()
 
     await editor.getByRole('button', { name: 'Add formula' }).click()
     const field = editor.getByLabel('Formula')
@@ -93,9 +94,20 @@ test.describe('the site', () => {
     await keys(editor).first().click()
     await expect(fab.getByText('Sort by slack largest first')).toBeVisible()
 
-    // A tool measure is the same for every lot, so no key reads it.
+    // The engine refuses a key that reads the free tool, the same for every lot, or repeats a key.
     await port(editor, 'tool', 'queue_lots').dragTo(port(editor, 'output', 'key1'))
-    await expect(keys(editor)).toHaveText([/slack, largest first$/, /then by…$/])
+    await expect(editor.getByRole('alert')).toHaveText('strategy: key 2 reads the free tool, which is the same for every lot')
+    await port(editor, 'formula:slack', 'out').dragTo(port(editor, 'output', 'key1'))
+    await expect(editor.getByRole('alert')).toHaveText('strategy: key 2 orders by "slack", as key 1 does')
+    await expect(keys(editor)).toHaveText([/slack, largest first$/, /then by…$/, /Hold while…$/])
+
+    // A name dropped on a key sorts by it, the smallest first.
+    await port(editor, 'lot', 'due_hours').dragTo(port(editor, 'output', 'key0'))
+    await expect(fab.getByText('Sort by due_hours', { exact: true })).toBeVisible()
+
+    await port(editor, 'lot', 'in_queue_time').dragTo(port(editor, 'output', 'hold'))
+    await expect(keys(editor)).toHaveText([/due_hours, smallest first$/, /then by…$/, /Hold while in_queue_time ≠ 0$/])
+    await expect(fab.getByText('Sort by due_hours, and a lot waits while in_queue_time is not 0')).toBeVisible()
   })
 
   test('changes the strategy by shortcuts on the canvas', async ({ page }) => {
@@ -189,21 +201,30 @@ test.describe('the site', () => {
       nodes: [{ id: 'hot', formula: 'priority', at: [328, 24] }],
       keys: [{ by: 'hot', largest_first: true }],
     }
+    const run = (seed: number, violated: number, cycleTime: number) => ({
+      seed,
+      queueTimeViolatedPercent: violated,
+      queueTimes: 2061491,
+      cycleTimeDays: cycleTime,
+      onTimePercent: 76.51,
+    })
     const entry = (name: string, author: string, violated: number, cycleTime: number) => ({
       name,
       author,
       issue: 7,
       submitted: '2026-12-18T10:00:00Z',
       queueTimeViolatedPercent: violated,
-      queueTimes: 2061491,
+      queueTimeViolatedSd: 0.151,
+      queueTimes: 5 * 2061491,
       cycleTimeDays: cycleTime,
       onTimePercent: 76.51,
+      runs: [1, 2, 3, 4, 5].map((seed) => run(seed, violated, cycleTime)),
       strategy: ranked,
     })
     await page.route(LEADERBOARD, (route) =>
       route.fulfill({
         json: {
-          scenario: { dataset: 'HVLM_Model', days: 1456, warmupDays: 364, seed: 1, cycleTimeLimitDays: 50.32 },
+          scenario: { dataset: 'HVLM_Model', days: 1456, warmupDays: 364, seeds: [1, 2, 3, 4, 5], cycleTimeLimitDays: 49.52 },
           entries: [entry(ranked.name, 'someone', 6.853, 41.415), entry('Critical ratio', 'another', 2.65, 196.36)],
         },
       }),
@@ -220,15 +241,17 @@ test.describe('the site', () => {
 
     await expect(
       ranking.getByText(
-        'Every strategy runs HVLM_Model for 208 weeks with seed 1; the 156 weeks after a 52-week warm-up are scored. ' +
-          'The fab keeps flowing while its mean cycle time stays within 50.32 days, 1.2 times that of the SMT2020 rules; ' +
-          'strategies over the limit follow, the shortest cycle time first.',
+        'Every strategy runs HVLM_Model for 208 weeks once with each of the seeds 1, 2, 3, 4, 5; the 156 weeks after a ' +
+          '52-week warm-up are scored, and the score is the mean over the runs, ± their standard deviation. ' +
+          'The fab keeps flowing while its mean cycle time stays within 49.52 days, 1.2 times that of the SMT2020 rules; ' +
+          'strategies over the limit follow, the shortest cycle time first. ' +
+          'The ranking tool scores a strategy file on a computer the same way: see docs/strategy.md.',
       ),
     ).toBeVisible()
     const rows = ranking.getByRole('row')
     await expect(rows).toHaveText([/^Rank/, /^1Hot lots first/, 'Over the cycle-time limit: the fab clogs', /^2Critical ratio/])
     const row = rows.filter({ hasText: 'someone' })
-    await expect(row.getByRole('cell')).toHaveText([ranked.name, 'someone', '6.85%', '41.4 days', '76.5%', 'Open in the editor'])
+    await expect(row.getByRole('cell')).toHaveText([ranked.name, 'someone', '6.85% ± 0.15', '41.4 days', '76.5%', 'Open in the editor'])
     await row.getByRole('button', { name: 'Open in the editor' }).click()
     await expect(titles(page.locator('#strategy'))).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'hot'])
     await expect(page.locator('#fab').getByRole('heading', { name: `Your strategy: ${ranked.name}` })).toBeVisible()

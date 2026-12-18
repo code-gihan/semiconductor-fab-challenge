@@ -15,6 +15,8 @@ export type LotMeasure =
   | 'in_queue_time'
   | 'queue_time_left_hours'
   | 'queue_time_work_hours'
+  | 'next_queue_per_tool'
+  | 'segment_queue_per_tool'
 
 /** What a strategy reads about the free tool and its tool group: the same for every waiting lot. */
 export type ToolMeasure = 'queue_lots' | 'setup_run' | 'batching'
@@ -38,6 +40,8 @@ export interface Strategy {
   nodes: Component[]
   /** The sort keys, first first; none leaves each tool group its SMT2020 rule. */
   keys: Key[]
+  /** A lot measure or a formula: a lot waits while it is a number other than 0. */
+  hold?: string
 }
 
 export const MAX_COMPONENTS = 32
@@ -81,26 +85,38 @@ export function defineComponent(strategy: Strategy, id: string, name: string, fo
       component.id === id ? { ...component, id: name, formula } : { ...component, formula: rename(component.formula) },
     ),
     keys: strategy.keys.map((key) => (key.by === id ? { ...key, by: name } : key)),
+    ...(strategy.hold === id && { hold: name }),
   }
 }
 
-/** Removes formula `id` and the keys that sort by it. */
-export const removeComponent = (strategy: Strategy, id: string): Strategy => ({
-  ...strategy,
-  nodes: strategy.nodes.filter((component) => component.id !== id),
-  keys: strategy.keys.filter((key) => key.by !== id),
-})
+/** Removes formula `id`, the keys that sort by it and the hold that reads it. */
+export const removeComponent = (strategy: Strategy, id: string): Strategy => {
+  const removed = {
+    ...strategy,
+    nodes: strategy.nodes.filter((component) => component.id !== id),
+    keys: strategy.keys.filter((key) => key.by !== id),
+  }
+  return strategy.hold === id ? removeHold(removed) : removed
+}
 
 export const moveComponent = (strategy: Strategy, id: string, at: [number, number]): Strategy => ({
   ...strategy,
   nodes: strategy.nodes.map((component) => (component.id === id ? { ...component, at } : component)),
 })
 
-/** Sorts by `by` as key `index`, keeping that key's order; one past the last key adds a key. */
+/** Sorts by `by` as key `index`, the smallest first; one past the last key adds a key. */
 export function setKey(strategy: Strategy, index: number, by: string): Strategy {
   const keys = [...strategy.keys]
-  keys[index] = { ...strategy.keys[index], by }
+  keys[index] = { by }
   return { ...strategy, keys: keys.slice(0, MAX_KEYS) }
+}
+
+/** Holds a lot while `by` is not 0. */
+export const setHold = (strategy: Strategy, by: string): Strategy => ({ ...strategy, hold: by })
+
+export function removeHold(strategy: Strategy): Strategy {
+  const { hold: _, ...rest } = strategy
+  return rest
 }
 
 export const removeKey = (strategy: Strategy, index: number): Strategy => ({
@@ -114,9 +130,9 @@ export const flipKey = (strategy: Strategy, index: number): Strategy => ({
   keys: strategy.keys.map((key, i) => (i === index ? { by: key.by, ...(!key.largest_first && { largest_first: true }) } : key)),
 })
 
-/** What decides the order of the lots, without where the formulas are drawn or what the strategy is called. */
-export const ruleOf = ({ nodes, keys }: Strategy) =>
-  JSON.stringify({ nodes: nodes.map(({ id, formula }) => ({ id, formula })), keys })
+/** What decides which lot starts, without where the formulas are drawn or what the strategy is called. */
+export const ruleOf = ({ nodes, keys, hold }: Strategy) =>
+  JSON.stringify({ nodes: nodes.map(({ id, formula }) => ({ id, formula })), keys, hold })
 
 /** A formula as the editor writes it: `name = formula`. */
 export const definitionOf = ({ id, formula }: Component) => `${id} = ${formula}`

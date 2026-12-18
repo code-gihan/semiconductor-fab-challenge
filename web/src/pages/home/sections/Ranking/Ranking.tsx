@@ -16,11 +16,13 @@ interface Props {
 
 const weeks = (days: number) => whole(days / 7)
 
-const scenarioInWords = ({ dataset, days, warmupDays, seed, cycleTimeLimitDays }: Scenario) =>
-  `Every strategy runs ${dataset} for ${weeks(days)} weeks with seed ${seed}; ` +
-  `the ${weeks(days - warmupDays)} weeks after a ${weeks(warmupDays)}-week warm-up are scored. ` +
+const scenarioInWords = ({ dataset, days, warmupDays, seeds, cycleTimeLimitDays }: Scenario) =>
+  `Every strategy runs ${dataset} for ${weeks(days)} weeks once with each of the seeds ${seeds.join(', ')}; ` +
+  `the ${weeks(days - warmupDays)} weeks after a ${weeks(warmupDays)}-week warm-up are scored, and the score is ` +
+  `the mean over the runs, ± their standard deviation. ` +
   `The fab keeps flowing while its mean cycle time stays within ${twoDecimals(cycleTimeLimitDays)} days, ` +
-  `1.2 times that of the SMT2020 rules; strategies over the limit follow, the shortest cycle time first.`
+  `1.2 times that of the SMT2020 rules; strategies over the limit follow, the shortest cycle time first. ` +
+  `The ranking tool scores a strategy file on a computer the same way: see docs/strategy.md.`
 
 const COLUMNS = 7
 
@@ -34,7 +36,9 @@ function EntryRow({ entry, rank, onOpen }: { entry: Entry; rank: number; onOpen:
         </a>
       </td>
       <td className={styles.text}>{entry.author}</td>
-      <td>{twoDecimals(entry.queueTimeViolatedPercent)}%</td>
+      <td>
+        {twoDecimals(entry.queueTimeViolatedPercent)}% ± {twoDecimals(entry.queueTimeViolatedSd)}
+      </td>
       <td>{oneDecimal(entry.cycleTimeDays)} days</td>
       <td>{percent(entry.onTimePercent)}</td>
       <td>

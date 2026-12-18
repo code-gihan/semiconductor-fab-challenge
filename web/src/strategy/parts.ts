@@ -16,6 +16,9 @@ export const LOT_MEASURES: Record<LotMeasure, string> = {
   in_queue_time: '1 inside a critical queue time segment, 0 outside.',
   queue_time_left_hours: 'Hours until the segment’s last step must start; negative once violated, infinite outside a segment.',
   queue_time_work_hours: 'Raw processing hours from this step through the segment’s last step; 0 outside a segment.',
+  next_queue_per_tool: 'Lots waiting at the tool group of the next step, per tool there; 0 at the last step.',
+  segment_queue_per_tool:
+    'If this step opens a critical queue time segment: the most lots inside a segment waiting at one tool group of it, per tool there; else 0.',
 }
 
 /**
@@ -31,16 +34,24 @@ export const TOOL_MEASURES: Record<ToolMeasure, string> = {
 /** What a formula may hold besides names. */
 export const FORMULA_HELP = '+ − * / ^ · < <= == >= > give 1 or 0 · min max abs exp log floor · if(condition, then, else)'
 
-/** The output: the order in which the free tool takes the waiting lots. */
+/** The output: the order in which the free tool takes the waiting lots, and which lots wait. */
 export const ORDER = {
-  empty: 'No key: each tool group keeps its own SMT2020 rule.',
+  empty: 'No key: each tool group keeps its own SMT2020 rule',
   /** The words for key `index`, by which lots that tie on the keys before it go. */
   key: (index: number) => (index === 0 ? 'Sort by' : 'then by'),
   direction: (largestFirst?: boolean) => (largestFirst ? 'largest first' : 'smallest first'),
+  hold: (by?: string) => (by ? `Hold while ${by} ≠ 0` : 'Hold while…'),
+  holdMeaning: 'A lot waits while this is not 0.',
 }
 
-/** The start order in words: "Sort by …, then by … largest first", or that each tool group keeps its rule. */
-export const orderInWords = ({ keys }: Strategy) =>
-  keys.length > 0
-    ? keys.map((key, index) => `${ORDER.key(index)} ${key.by}${key.largest_first ? ' largest first' : ''}`).join(', ')
-    : ORDER.empty
+/**
+ * The start order in words: "Sort by …, then by … largest first", or that each tool group keeps its
+ * rule, and the hold.
+ */
+export function orderInWords({ keys, hold }: Strategy) {
+  const order =
+    keys.length > 0
+      ? keys.map((key, index) => `${ORDER.key(index)} ${key.by}${key.largest_first ? ' largest first' : ''}`).join(', ')
+      : ORDER.empty
+  return hold ? `${order}, and a lot waits while ${hold} is not 0` : order
+}

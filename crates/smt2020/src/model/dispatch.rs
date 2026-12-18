@@ -4,8 +4,8 @@ use std::cmp::Ordering;
 
 use des_engine::SimTime;
 
-use super::{FabData, Ranking};
-use crate::dataset::{BatchCriterion, Rank, Rule, SetupId};
+use super::{FabData, Floor};
+use crate::dataset::{BatchCriterion, Rank, Rule, SetupId, StepSpec};
 use crate::lot::Lot;
 use crate::strategy::{Keys, LotMeasure, ToolMeasure, compare_keys};
 
@@ -27,8 +27,8 @@ pub(crate) struct Waiting {
     pub seq: u64,
 }
 
-/// An eligible lot with its place in the queue and, under a strategy, its
-/// keys, evaluated once per selection.
+/// An eligible lot the strategy does not hold, with its place in the queue
+/// and, under a strategy, its keys, evaluated once per selection.
 struct Candidate<'q> {
     index: usize,
     waiting: &'q Waiting,
@@ -45,6 +45,7 @@ pub(crate) enum Selection {
 /// Selection of the next job for one tool of a tool group at time `now`.
 pub(crate) struct Selector<'a> {
     data: &'a FabData,
+    floor: &'a Floor,
     group: usize,
     tool: u32,
     offer: Offer,
@@ -55,10 +56,10 @@ pub(crate) struct Selector<'a> {
 }
 
 impl<'a> Selector<'a> {
-    pub fn new(data: &'a FabData, group: usize, tool: u32, offer: Offer, now: SimTime) -> Self {
+    pub fn new(data: &'a FabData, floor: &'a Floor, group: usize, tool: u32, offer: Offer, now: SimTime) -> Self {
         let in_minimum_run = data.dataset.tool_groups[group].rule == Rule::MinimumRun
             && offer.setup.is_some_and(|setup| data.dataset.min_runs.get(&setup).is_some_and(|&min| offer.run < min));
-        Selector { data, group, tool, offer, now, in_minimum_run }
+        Selector { data, floor, group, tool, offer, now, in_minimum_run }
     }
 
     /// Whether the tool may process `lot` now: a lot-to-lens dedication of
@@ -76,14 +77,12 @@ impl<'a> Selector<'a> {
 
     /// The job for the tool: the best ranked eligible lot or, on batching
     /// tool groups, the batch of the best ranked compatible eligible lots
-    /// that reaches the minimum batch size.
+    /// that reaches the minimum batch size. Lots the strategy holds wait.
     pub fn select(&self, queue: &[Waiting]) -> Option<Selection> {
         let spec = &self.data.dataset.tool_groups[self.group];
-        let candidates = queue
-            .iter()
-            .enumerate()
-            .filter(|(_, waiting)| self.eligible(&waiting.lot))
-            .map(|(index, waiting)| Candidate { index, waiting, keys: self.keys(&waiting.lot, queue) });
+        let candidates = queue.iter().enumerate().filter(|(_, waiting)| self.eligible(&waiting.lot)).filter_map(
+            |(index, waiting)| Some(Candidate { index, waiting, keys: self.keys(&waiting.lot, queue)? }),
+        );
         if spec.batching.is_empty() {
             let best = candidates.min_by(|a, b| self.compare(a, b))?;
             return Some(Selection::Lot(best.index));
@@ -102,9 +101,9 @@ impl<'a> Selector<'a> {
     /// the earlier ones tie.
     fn compare(&self, a: &Candidate, b: &Candidate) -> Ordering {
         let (lot_a, lot_b) = (&a.waiting.lot, &b.waiting.lot);
-        match &self.data.ranking {
-            Ranking::Strategy(_) => compare_keys(&a.keys, &b.keys),
-            Ranking::Criteria(ranks) => ranks[self.group]
+        match &self.data.strategy {
+            Some(strategy) if strategy.orders() => compare_keys(&a.keys, &b.keys),
+            _ => self.data.ranks[self.group]
                 .iter()
                 .map(|&rank| self.value(rank, lot_a).cmp(&self.value(rank, lot_b)))
                 .find(|ordering| ordering.is_ne())
@@ -113,14 +112,14 @@ impl<'a> Selector<'a> {
         .then(a.waiting.seq.cmp(&b.waiting.seq))
     }
 
-    /// The keys of `lot`, waiting in `queue`, under the strategy; unused
-    /// under ranking criteria.
-    fn keys(&self, lot: &Lot, queue: &[Waiting]) -> Keys {
-        match &self.data.ranking {
-            Ranking::Strategy(strategy) => {
+    /// The keys of `lot`, waiting in `queue`, under the strategy (unused if it
+    /// does not order lots), or `None` if the strategy holds the lot.
+    fn keys(&self, lot: &Lot, queue: &[Waiting]) -> Option<Keys> {
+        match &self.data.strategy {
+            Some(strategy) => {
                 strategy.keys(|measure| self.lot_measure(measure, lot), |measure| self.tool_measure(measure, queue))
             }
-            Ranking::Criteria(_) => Keys::default(),
+            None => Some(Keys::default()),
         }
     }
 
@@ -146,7 +145,27 @@ impl<'a> Selector<'a> {
             LotMeasure::QueueTimeWorkHours => lot
                 .queue_time
                 .map_or(0.0, |window| hours(self.data.remaining_raw_time(lot, window.until.index() + 1))),
+            LotMeasure::NextQueuePerTool => {
+                let route = &self.data.dataset.products[lot.product.index()].steps;
+                route.get(lot.step.index() + 1).map_or(0.0, |next| self.per_tool(next, Floor::waiting))
+            }
+            LotMeasure::SegmentQueuePerTool => match &self.data.step(lot).queue_time {
+                Some(segment) => {
+                    let route = &self.data.dataset.products[lot.product.index()].steps;
+                    route[lot.step.index() + 1..=segment.until.index()]
+                        .iter()
+                        .map(|step| self.per_tool(step, Floor::in_queue_time))
+                        .fold(0.0, f64::max)
+                }
+                None => 0.0,
+            },
         }
+    }
+
+    /// The lots that `count` counts at the tool group of `step`, per tool.
+    fn per_tool(&self, step: &StepSpec, count: fn(&Floor, usize) -> u32) -> f64 {
+        let group = step.tool_group.index();
+        f64::from(count(self.floor, group)) / self.data.dataset.tool_groups[group].tools.len() as f64
     }
 
     /// The value for one measure of the tool, choosing among the lots of `queue`.

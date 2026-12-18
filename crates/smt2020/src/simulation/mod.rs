@@ -29,8 +29,9 @@ pub struct Config {
     /// dataset's, e.g. the CQT study's `[Priority, LeastSetup,
     /// QueueTimeCriticalRatio, CriticalRatio]`.
     pub ranks: Option<Vec<Rank>>,
-    /// A strategy every tool group ranks its lots by instead of the
-    /// dataset's criteria; one without keys leaves them. Not with `ranks`.
+    /// A strategy every tool group orders its lots by instead of `ranks` or
+    /// the dataset's criteria, and holds lots by; one without keys leaves the
+    /// order to those. A strategy with keys not with `ranks`.
     pub strategy: Option<Strategy>,
     /// Local flow factors for [`Rank::QueueTimeSlack`]: a table with the
     /// columns `product`, `step` and `flow_factor`, as the
@@ -111,9 +112,9 @@ impl Simulation {
         {
             return Err(Error::new("ranks must be distinct and not empty"));
         }
-        let strategy = config.strategy.as_ref().filter(|strategy| !strategy.is_empty());
-        if ranks.is_some() && strategy.is_some() {
-            return Err(Error::new("a run ranks lots by ranks or by a strategy, not both"));
+        let strategy = config.strategy.as_ref();
+        if ranks.is_some() && strategy.is_some_and(Strategy::orders) {
+            return Err(Error::new("a run orders lots by ranks or by a strategy's keys, not both"));
         }
         let flow_factors = config.flow_factors.as_ref().map(flow_factors).transpose()?;
         if ranks.is_some_and(|ranks| ranks.contains(&Rank::QueueTimeSlack)) && flow_factors.is_none() {

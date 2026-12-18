@@ -10,6 +10,9 @@ export type PlacedStrategy = Omit<Strategy, 'nodes'> & { nodes: Placed[] }
 /** The size of a formula on the canvas. */
 export const FORMULA_SIZE = { width: 232, height: 96 }
 
+/** The canvas's grid, which formulas move on. */
+export const GRID = 8
+
 /** The place in column `column` and row `row`, as the position of a formula's top left corner. */
 const place = (column: number, row: number): [number, number] => [328 + column * 264, 24 + row * 144]
 
@@ -47,12 +50,22 @@ export function positioned(strategy: Strategy): PlacedStrategy {
   return { ...strategy, nodes }
 }
 
-/** The first place for a new formula that no other formula covers, three to a row. */
+/**
+ * The first place for a new formula that no other formula covers, down the first column, so that the
+ * drawing grows in height and keeps its scale.
+ */
 export function freePosition(strategy: Strategy): [number, number] {
   const taken = positioned(strategy).nodes.map(({ at }) => at)
-  // A formula covers at most four places, so one of the first 4n + 1 is free.
-  for (let index = 0; ; index++) {
-    const at = place(index % 3, Math.floor(index / 3))
+  // A formula covers at most two places of a column, so one of the first 2n + 1 is free.
+  for (let row = 0; ; row++) {
+    const at = place(0, row)
     if (!covered(taken, at)) return at
   }
+}
+
+/** `at`, or the first point below it where formula `id` covers no other formula. */
+export function clearOf(strategy: Strategy, id: string, [x, y]: [number, number]): [number, number] {
+  const taken = positioned(strategy).nodes.flatMap((component) => (component.id === id ? [] : [component.at]))
+  while (covered(taken, [x, y])) y += GRID
+  return [x, y]
 }

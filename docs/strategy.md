@@ -17,10 +17,19 @@ goes through the strategy:
    smallest first or largest first. The tool starts the lot that comes first by the first key;
    lots that tie go by the second key, and so on, and lots that tie on every key go in the order
    they arrived. A value that is not a number sorts last either way.
+4. **The hold**, if the strategy has one: a lot measure or a formula. A lot waits while it is a
+   number other than 0, even if the tool has nothing else to start; the tool then stays idle.
 
-A strategy with no key leaves each tool group the lot ranking its SMT2020 dataset gives it. Batching,
-dedication, minimum runs and setups work as before: the strategy only orders the lots. One strategy
-applies to every tool group.
+A strategy with no key leaves each tool group the lot ranking its SMT2020 dataset gives it, and
+holds lots back only if it has a hold. Batching, dedication, minimum runs and setups work as before:
+the strategy orders the lots and holds some back. One strategy applies to every tool group.
+
+A held lot is looked at again whenever its tool group chooses again: when a tool there becomes
+free, and when a lot arrives there, as then the idle tools that may take the new lot choose again,
+one after another, until one finds nothing to start. Nothing else wakes it, neither the passing of
+time nor a change at another tool group, so a hold such as `waiting_hours < 1` keeps a lot past its
+hour until the next lot or free tool at its tool group. The fab is driven by its events, as a
+dispatcher called by the MES is, and nothing polls.
 
 ### Measures
 
@@ -40,6 +49,8 @@ Of the waiting lot:
 | `in_queue_time` | 1 inside a critical queue time segment, 0 outside |
 | `queue_time_left_hours` | hours until the segment's last step must start; negative once violated, infinite outside a segment |
 | `queue_time_work_hours` | raw processing hours from the lot's step through the segment's last step; 0 outside a segment |
+| `next_queue_per_tool` | lots waiting at the tool group of the lot's next step, per tool there; 0 at the last step |
+| `segment_queue_per_tool` | if the lot's step opens a critical queue time segment: over the tool groups of the segment's later steps, the most lots waiting there inside a segment, per tool there; else 0 |
 
 Of the free tool:
 
@@ -49,8 +60,15 @@ Of the free tool:
 | `setup_run` | lots the tool has started since its last setup |
 | `batching` | 1 at a tool group that processes batches, 0 elsewhere |
 
-A strategy sees only its own tool group: in the DEVS model a tool group knows nothing of the queues
-of the others, so a measure such as the queue at the lot's next step is not offered.
+The last two read other tool groups. The tool groups keep one count of the lots waiting at each of
+them, as the MES database of a fab does (`Floor` in
+[`model/floor.rs`](../crates/smt2020/src/model/floor.rs)): a tool group counts a lot in when it
+arrives and out when a tool starts it, so the count is the queue in front of the tools, without the
+lots being processed. `segment_queue_per_tool` is what the stopping strategy of the CQT study (Kopp,
+Hassoun, Kalir and Mönch, WSC 2020) looks at: it holds lots before a segment while the segment's
+tool groups are loaded. As a hold, `(segment_queue_per_tool > 1) * (in_queue_time == 0)` keeps a lot
+at the first step of a segment while more than one lot per tool waits at one of the segment's later
+tool groups, unless the lot is already inside a segment, whose clock runs.
 
 ### Formulas
 
@@ -84,27 +102,33 @@ engine checks it (`Strategy::from_json` in
 
 ```json
 {
-  "name": "Hot lots first, then the critical ratio",
-  "nodes": [{ "id": "cr", "formula": "due_hours / work_left_hours", "at": [328, 24] }],
-  "keys": [{ "by": "priority", "largest_first": true }, { "by": "cr" }]
+  "name": "Hot lots first, then the critical ratio, segments stopped",
+  "nodes": [
+    { "id": "cr", "formula": "due_hours / work_left_hours", "at": [328, 24] },
+    { "id": "full", "formula": "(segment_queue_per_tool > 1) * (in_queue_time == 0)", "at": [328, 168] }
+  ],
+  "keys": [{ "by": "priority", "largest_first": true }, { "by": "cr" }],
+  "hold": "full"
 }
 ```
 
-- `nodes` are the formulas: an `id`, the name other formulas and the keys read them by, and the
-  `formula`. `at` is where the editor draws it.
+- `nodes` are the formulas: an `id`, the name other formulas, the keys and the hold read them by,
+  and the `formula`. `at` is where the editor draws it.
 - `keys` are the start order's keys, first first: the name of a lot measure or a formula, with
-  `"largest_first": true` to put the largest value first. A key may not be a measure of the free
-  tool, which is the same for every lot.
+  `"largest_first": true` to put the largest value first.
+- `hold`, if given, is the name of a lot measure or a formula: a lot waits while it is not 0.
 
 A strategy is refused, with the reason, if it has more than 32 formulas or 4 keys, a formula
 longer than 500 characters or one that cannot be read, an `id` that is a measure's or a function's
-name or names two formulas, a name that is no measure or formula, or a formula that reads its own
-result through others.
+name or names two formulas, a name that is no measure or formula, a formula that reads its own
+result through others, a key or a hold that is a measure of the free tool, which is the same for
+every lot, or a key that repeats an earlier key, by which lots that tie would tie again.
 
 The templates in the editor are the SMT2020 rules, hot lots first, the critical ratio, the
-queue-time critical ratio of the CQT study, and the apparent tardiness cost. Written as formulas,
-the queue-time critical ratio orders lots exactly as the engine's own `queue_time_critical_ratio`
-ranking does: over a year of dataset 1 both give the same week-by-week results.
+queue-time critical ratio of the CQT study, the same with a stop after the study's stopping
+strategy as a hold, and the apparent tardiness cost. Written as formulas, the queue-time critical ratio orders lots exactly as
+the engine's own `queue_time_critical_ratio` ranking does: over a year of dataset 1 both give the
+same week-by-week results.
 
 The apparent tardiness cost (Vepsalainen and Morton, 1987) weighs a lot by its priority over its
 processing time, `w / p`, and discounts it by its slack, `exp(−max(slack, 0) / K)`, with the
@@ -121,14 +145,17 @@ setup term or a rule by the length of the queue.
 words for each part (`parts.ts`), the templates, and the editor:
 
 - `canvas.ts` draws the strategy with JointJS (`@joint/core`): the waiting lot and the free tool on
-  the left, one dot per measure; the start order on the right, one dot per key and one more to add
-  a key; the formulas between, each with its name and its formula. A dashed wire runs from every
-  name a formula reads to the formula; it is drawn from the formula and has nothing to do. Dragging
-  a measure or a formula onto a key sorts by it (a free tool's measure is refused), clicking a key
-  turns its order, and pointing at a key's wire shows a button that cuts it. Formulas move by
-  dragging, and the drawing grows to hold them: the start order stays right of every formula, and
-  there is always room below the lowest. Past the width of its container the drawing shrinks, and
-  below three quarters of its size it scrolls.
+  the left, one dot per measure; the start order on the right, one dot per key, one more to add a
+  key and one for the hold; the formulas between, each with its name and its formula. A dashed wire
+  runs from every name a formula reads to the formula; it is drawn from the formula and has nothing
+  to do. Dragging a measure or a formula onto a key sorts by it, the smallest first, and onto Hold
+  holds lots by it; clicking a key turns its order, and pointing at the wire of a key or the hold
+  shows a button that cuts it. These wires go round the formulas. What the engine refuses, such as
+  a free tool's measure or a key that repeats another, is not taken, and the editor says why.
+  Formulas move by dragging, and one dropped on another moves on below it. The drawing grows to
+  hold them: the start order stays right of every formula, and there is always room below the
+  lowest. Past the width of its container the drawing shrinks, and below three quarters of its
+  size it scrolls.
 - `StrategyEditor.tsx` writes formulas in place. Double-clicking the canvas, or **Add formula**,
   opens a field for a new one, `name = formula`; double-clicking a formula, or Enter on the one
   chosen, opens it. While it is open, clicking a measure or a formula puts its name in at the
@@ -137,14 +164,16 @@ words for each part (`parts.ts`), the templates, and the editor:
   canvas, Delete removes the chosen formula (not while another reads it), Ctrl+Z and Ctrl+Y (or
   Ctrl+Shift+Z) undo and redo the last hundred changes (`history.ts`), and Ctrl+C and Ctrl+V copy
   the chosen formula as `name = formula` and paste one under a name of its own.
-- `layout.ts` places the formulas: a new one at the first free place of a grid, and those of a
-  strategy opened without places (pasted JSON, or a ranked strategy written by hand) in columns by
-  depth, so that wires run left to right.
+- `layout.ts` places the formulas: a new one at the first free place down the first column, so
+  that the drawing grows in height and keeps its scale, and those of a strategy opened without
+  places (pasted JSON, or a ranked strategy written by hand) in columns by depth, so that wires run
+  left to right.
 - `StrategyJson.tsx` shows the strategy as JSON, to copy and keep or share. A strategy pasted there
   opens once the engine takes it.
 
-`check.ts` asks the engine's WebAssembly `checkStrategy` about every formula written or pasted and
-every strategy opened, so the editor refuses what the ranking would refuse, with the same reason;
+`check.ts` asks the engine's WebAssembly `checkStrategy` about every formula written or pasted,
+every change on the canvas and every strategy opened, so the editor refuses what the ranking would
+refuse, with the same reason;
 the editor shows once the engine is loaded, so the check is at once. The strategy is React state of the page. The canvas only shows it: every change made
 on the canvas goes back as an edit, and the strategy that results is drawn again. The fab runs
 again whenever the rule changes: moving a formula or naming the strategy changes no lot's place and
@@ -154,14 +183,17 @@ follows its container through a `ResizeObserver`; nothing polls.
 
 ## The ranking
 
-Every strategy is ranked on one scenario: dataset 1 (`HVLM_Model`) for 208 weeks with seed 1. The
-first 52 weeks are a warm-up; the 156 weeks after them are scored.
+Every strategy is ranked on one scenario: dataset 1 (`HVLM_Model`) for 208 weeks, run once with
+each of the seeds 1 to 5. The first 52 weeks are a warm-up; the 156 weeks after them are scored. A
+strategy's score is the mean of its five runs; the ranking shows the standard deviation of the
+violations over them beside it, so a difference smaller than that is read as the noise it may be.
+The five runs are kept in the entry.
 
 The fab has to keep flowing. A strategy that ignores setups or favours some lots for too long
 costs the tools capacity: lots arrive faster than the fab finishes them, and the mean cycle time
 grows without end. Such a fab completes fewer queue time segments, so its share of violated ones
 can look good while hardly a lot is on time. The limit is 1.2 times the mean cycle time of the
-SMT2020 rules on the scenario, 41.935 days: 50.32 days (`Scenario::ranked` in
+SMT2020 rules on the scenario, 41.269 days over the five seeds: 49.52 days (`Scenario::ranked` in
 [`crates/ranking`](../crates/ranking); an ignored test runs the rules again to check it).
 
 1. Strategies whose mean cycle time stays within the limit rank first: by fewer critical queue
@@ -173,15 +205,47 @@ Each author keeps their best entry.
 
 | Strategy | Queue times violated | Mean cycle time | On time | Rank |
 | --- | --- | --- | --- | --- |
-| Queue-time critical ratio | 6.85 % | 41.4 days | 76.5 % | 1 |
-| SMT2020 rules | 16.31 % | 41.9 days | 49.2 % | 2 |
-| Apparent tardiness cost | 12.80 % | 52.4 days | 0.3 % | 3, over the limit |
-| Hot lots first, then first come | 12.09 % | 75.8 days | 1.7 % | 4, over the limit |
-| Queue-time slack (hot lots, then `queue_time_left_hours` − `queue_time_work_hours`) | 5.47 % | 76.8 days | 1.6 % | 5, over the limit |
-| Critical ratio | 2.65 % | 196.4 days | 3.0 % | 6, over the limit |
+| Queue-time critical ratio with a stop | 6.31 % ± 0.05 | 41.3 days | 78.5 % | 1 |
+| Queue-time critical ratio | 7.05 % ± 0.15 | 41.3 days | 78.6 % | 2 |
+| SMT2020 rules | 16.10 % ± 0.45 | 41.3 days | 63.1 % | 3 |
+| Apparent tardiness cost | 13.02 % ± 0.26 | 53.6 days | 0.3 % | 4, over the limit |
+| Hot lots first, then first come | 12.14 % ± 0.33 | 75.0 days | 1.7 % | 5, over the limit |
+| Queue-time slack (hot lots, then `queue_time_left_hours` − `queue_time_work_hours`) | 5.58 % ± 0.20 | 76.2 days | 1.6 % | 6, over the limit |
+| Critical ratio | 2.62 % ± 0.03 | 195.0 days | 3.0 % | 7, over the limit |
 
 The templates and one more strategy, scored as the Action scores them. Ranked by violations alone,
-the critical ratio, whose fab clogs, would come first.
+the critical ratio, whose fab clogs, would come first. The stop, a hold at the first step of a
+segment while the segment's tool groups have more than one lot per tool waiting, takes a tenth of
+the violations off the queue-time critical ratio at the same cycle time; a threshold of 2 gives
+6.38 % ± 0.16.
+
+### Scoring on a computer
+
+The ranking tool scores a strategy file exactly as the Action does, with the same engine, scenario,
+seeds and measures, so a strategy written or tuned by a program is scored as it would rank:
+
+```sh
+cargo run --release -p ranking -- evaluate strategy.json
+```
+
+It prints the scenario, whether the fab keeps flowing, the score and every run as JSON:
+
+```json
+{
+  "scenario": { "dataset": "HVLM_Model", "days": 1456, "warmupDays": 364, "seeds": [1, 2, 3, 4, 5], "cycleTimeLimitDays": 49.52 },
+  "flows": true,
+  "queueTimeViolatedPercent": 7.045937677073182,
+  "queueTimeViolatedSd": 0.15048234201269356,
+  "queueTimes": 10303864,
+  "cycleTimeDays": 41.325337479795834,
+  "onTimePercent": 78.62842191050885,
+  "runs": [{ "seed": 1, "queueTimeViolatedPercent": 6.853049564611245, "queueTimes": 2061491, "cycleTimeDays": 41.41534224293451, "onTimePercent": 76.5120742043819 }, …]
+}
+```
+
+A strategy the ranking would refuse is refused with the same reason, and the exit status is not 0.
+To enter the ranking, the strategy is still submitted (below): the Action runs it again, so a score
+in the ranking is never one sent in.
 
 ### Submitting
 
@@ -212,7 +276,8 @@ site reads it once when the page opens, from
 which GitHub serves to any site and caches for five minutes. Each entry keeps the strategy as
 submitted, so anyone can open it in the editor.
 
-Scoring one strategy takes about two minutes on an i7-10700; five at once take four.
+Scoring one strategy runs its five seeds at once and takes about three minutes on an i7-10700 (8
+cores); a fab that clogs holds more lots and takes longer.
 
 ## Experiments
 

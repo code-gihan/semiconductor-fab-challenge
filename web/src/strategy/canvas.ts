@@ -1,11 +1,22 @@
 // The strategy drawn with JointJS: the waiting lot and the free tool on the left, the start order on
 // the right and the formulas between. A wire runs from every name a formula reads, drawn from the
-// formula itself; a wire into the start order is drawn by hand and makes a key. The canvas only
-// shows a strategy: every change made on it goes back as an edit, and the result is shown again.
-import { dia, linkTools, shapes } from '@joint/core'
-import { FORMULA_SIZE, type Placed, positioned } from './layout'
+// formula itself; a wire into the start order is drawn by hand and makes a key or the hold. The
+// canvas only shows a strategy: every change made on it goes back as an edit, and the result is
+// shown again.
+import { type connectors, dia, linkTools, type routers, shapes } from '@joint/core'
+import { clearOf, FORMULA_SIZE, GRID, type Placed, positioned } from './layout'
 import { LOT_MEASURES, ORDER, TOOL_MEASURES } from './parts'
-import { flipKey, MAX_KEYS, moveComponent, namesIn, removeKey, setKey, type Strategy } from './strategy'
+import {
+  flipKey,
+  MAX_KEYS,
+  moveComponent,
+  namesIn,
+  removeHold,
+  removeKey,
+  setHold,
+  setKey,
+  type Strategy,
+} from './strategy'
 
 export interface CanvasEvents {
   edit: (change: (strategy: Strategy) => Strategy) => void
@@ -60,7 +71,9 @@ function layout(formulas: Placed[]) {
   }
 }
 
-// The canvas names its cells 'lot', 'tool', 'output' and 'formula:<id>'.
+// The canvas names its cells 'lot', 'tool', 'output' and 'formula:<id>', and the output's ports
+// 'key<index>' and 'hold'.
+const HOLD = 'hold'
 const FORMULA = 'formula:'
 const formulaCell = (id: string) => `${FORMULA}${id}`
 const formulaOf = (cell: dia.Cell.ID) => (String(cell).startsWith(FORMULA) ? String(cell).slice(FORMULA.length) : undefined)
@@ -100,10 +113,10 @@ const Node = {
   formula: node('Formula', ['title', 'formula']),
 }
 
-const wire = (type: string) =>
+const wire = (type: string, route?: { router: routers.RouterJSON; connector: connectors.ConnectorJSON }) =>
   dia.Link.define(
     `strategy.${type}`,
-    { z: WIRE_LAYER, attrs: { wrapper: { connection: true }, line: { connection: true } } },
+    { z: WIRE_LAYER, ...route, attrs: { wrapper: { connection: true }, line: { connection: true } } },
     {
       markup: [
         { tagName: 'path', selector: 'wrapper', className: 'wire-wrapper' },
@@ -112,8 +125,14 @@ const wire = (type: string) =>
     },
   )
 
-/** A wire into the start order, which makes a key; a wire into a formula only shows what it reads. */
-const KeyWire = wire('KeyWire')
+/**
+ * A wire into the start order, which makes a key or the hold, goes round the formulas, so that it
+ * never seems to enter one; a wire into a formula only shows what it reads.
+ */
+const KeyWire = wire('KeyWire', {
+  router: { name: 'manhattan', args: { step: GRID, padding: 12, startDirections: ['right'], endDirections: ['left'] } },
+  connector: { name: 'rounded' },
+})
 const ReadWire = wire('ReadWire')
 
 const portGroup = (magnet: true | 'passive', label: { name: string; args: { x: number } }) => ({
@@ -160,20 +179,24 @@ function cells(strategy: Strategy, selected: string | undefined) {
       },
     })
 
+  // The keys, one more while there may be more, then the hold.
   const keyRows = Math.min(strategy.keys.length + 1, MAX_KEYS)
   const output = new Node.output({
     id: 'output',
     position: { x: outputX, y: MARGIN },
-    size: { width: OUTPUT_WIDTH, height: height(keyRows) },
+    size: { width: OUTPUT_WIDTH, height: height(keyRows + 1) },
     attrs: { title: { text: 'Start order' } },
     ports: {
       groups: PORT_GROUPS,
-      items: Array.from({ length: keyRows }, (_, index) => {
-        const key = strategy.keys[index]
-        return key
-          ? port('in', `key${index}`, 0, rowY(index), `${key.by}, ${ORDER.direction(key.largest_first)}`, 'Click to turn the order')
-          : port('in', `key${index}`, 0, rowY(index), `${ORDER.key(index)}…`, 'Drag a name here to sort by it')
-      }),
+      items: [
+        ...Array.from({ length: keyRows }, (_, index) => {
+          const key = strategy.keys[index]
+          return key
+            ? port('in', `key${index}`, 0, rowY(index), `${key.by}, ${ORDER.direction(key.largest_first)}`, 'Click to turn the order')
+            : port('in', `key${index}`, 0, rowY(index), `${ORDER.key(index)}…`, 'Drag a name here to sort by it')
+        }),
+        port('in', HOLD, 0, rowY(keyRows), ORDER.hold(strategy.hold), `${ORDER.holdMeaning} Drag a name here to hold by it.`),
+      ],
     },
   })
 
@@ -202,6 +225,8 @@ function cells(strategy: Strategy, selected: string | undefined) {
     const source = sourceOf(by, ids)
     return source ? [new KeyWire({ source, target: { id: 'output', port: `key${index}` }, key: index })] : []
   })
+  const holdSource = strategy.hold === undefined ? undefined : sourceOf(strategy.hold, ids)
+  const hold = holdSource ? [new KeyWire({ source: holdSource, target: { id: 'output', port: HOLD }, hold: true })] : []
 
   return {
     size,
@@ -212,6 +237,7 @@ function cells(strategy: Strategy, selected: string | undefined) {
       ...formulas,
       ...reads,
       ...keys,
+      ...hold,
     ],
   }
 }
@@ -227,10 +253,11 @@ function nameAt(view: dia.CellView, target: Element): string | undefined {
   return id === 'lot' || id === 'tool' ? portAt(target) : undefined
 }
 
-/** The key of the start order at `target`, if it is one. */
-function keyAt(view: dia.CellView, target: Element) {
+/** The key of the start order at `target`, if it is one, or `HOLD` for the hold. */
+function keyAt(view: dia.CellView, target: Element): number | typeof HOLD | undefined {
   const port = view.model.id === 'output' ? portAt(target) : undefined
-  return port === undefined ? undefined : Number(port.slice('key'.length))
+  if (port === undefined || port === HOLD) return port
+  return Number(port.slice('key'.length))
 }
 
 /**
@@ -246,7 +273,7 @@ export function createCanvas(container: HTMLElement, events: CanvasEvents) {
     cellViewNamespace: shapes,
     width: LEAST.width,
     height: LEAST.height,
-    gridSize: 8,
+    gridSize: GRID,
     defaultLink: () => new KeyWire(),
     defaultConnector: { name: 'smooth' },
     linkPinning: false,
@@ -256,11 +283,10 @@ export function createCanvas(container: HTMLElement, events: CanvasEvents) {
     // Formulas move; a key changes by being drawn again, turned or cut.
     interactive: (view) =>
       !view.model.isLink() && { elementMove: formulaOf(view.model.id) !== undefined, addLinkFromMagnet: true },
-    // A key reads what varies from lot to lot: a lot measure or a formula.
+    // Any name may go to a key or the hold; the engine says why it refuses one.
     validateConnection: (sourceView, sourceMagnet, targetView, targetMagnet) => {
-      if (!sourceMagnet || !targetMagnet || keyAt(targetView, targetMagnet) === undefined) return false
-      const name = nameAt(sourceView, sourceMagnet)
-      return name !== undefined && !(name in TOOL_MEASURES)
+      if (!sourceMagnet || !targetMagnet) return false
+      return keyAt(targetView, targetMagnet) !== undefined && nameAt(sourceView, sourceMagnet) !== undefined
     },
   })
   container.append(paper.el)
@@ -282,11 +308,12 @@ export function createCanvas(container: HTMLElement, events: CanvasEvents) {
     const magnet = view.getEndMagnet('source')
     const name = source && magnet ? nameAt(source, magnet) : undefined
     const key = keyAt(targetView, targetMagnet)
-    if (name !== undefined && key !== undefined) events.edit((strategy) => setKey(strategy, key, name))
+    if (name === undefined || key === undefined) return
+    events.edit((strategy) => (key === HOLD ? setHold(strategy, name) : setKey(strategy, key, name)))
   })
   paper.on('element:pointerclick', (view: dia.ElementView, event: dia.Event) => {
     const key = keyAt(view, event.target as Element)
-    if (key !== undefined && key < shown.keys.length) events.edit((strategy) => flipKey(strategy, key))
+    if (typeof key === 'number' && key < shown.keys.length) events.edit((strategy) => flipKey(strategy, key))
     events.select(formulaOf(view.model.id))
   })
   paper.on('blank:pointerclick', () => events.select(undefined))
@@ -303,20 +330,22 @@ export function createCanvas(container: HTMLElement, events: CanvasEvents) {
     const { x, y } = view.model.position()
     events.edit((strategy) => {
       const at = strategy.nodes.find((component) => component.id === id)?.at
-      return at?.[0] === x && at[1] === y ? strategy : moveComponent(strategy, id, [x, y])
+      // A formula dropped on another moves on below it.
+      return at?.[0] === x && at[1] === y ? strategy : moveComponent(strategy, id, clearOf(strategy, id, [x, y]))
     })
   })
-  // A key's wire shows a button that cuts it while the pointer is on it.
+  // The wire of a key or the hold shows a button that cuts it while the pointer is on it.
   paper.on('link:mouseenter', (view: dia.LinkView) => {
     const key: number | undefined = view.model.get('key')
-    if (key === undefined) return
+    const hold: boolean = view.model.get('hold') === true
+    if (key === undefined && !hold) return
     const cut = new linkTools.Remove({
       distance: '50%',
       markup: [
         { tagName: 'circle', selector: 'button', className: 'wire-cut', attributes: { r: 9, cursor: 'pointer' } },
         { tagName: 'path', selector: 'icon', className: 'wire-cut-icon', attributes: { d: 'M -4 -4 4 4 M -4 4 4 -4' } },
       ],
-      action: () => events.edit((strategy) => removeKey(strategy, key)),
+      action: () => events.edit((strategy) => (key === undefined ? removeHold(strategy) : removeKey(strategy, key))),
     })
     view.addTools(new dia.ToolsView({ tools: [cut] }))
   })

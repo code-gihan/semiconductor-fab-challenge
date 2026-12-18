@@ -14,7 +14,8 @@ pub struct Scenario {
     /// The length of the run, warm-up included.
     pub days: i64,
     pub warmup_days: i64,
-    pub seed: u64,
+    /// A strategy runs once with each seed; its score is the mean of the runs.
+    pub seeds: Vec<u64>,
     /// The longest mean cycle time of a fab that keeps flowing. Over it, lots
     /// pile up faster than the fab finishes them.
     pub cycle_time_limit_days: f64,
@@ -22,21 +23,22 @@ pub struct Scenario {
 
 impl Scenario {
     /// Dataset 1 (high volume, low mix) over the SMT2020 horizon in whole
-    /// weeks: a year of warm-up, then three years measured. The cycle time
-    /// limit is 1.2 times the 41.935 days of the SMT2020 rules on it.
+    /// weeks: a year of warm-up, then three years measured, with seeds 1 to
+    /// 5. The cycle time limit is 1.2 times the 41.269 days of the SMT2020
+    /// rules on it.
     pub fn ranked() -> Scenario {
         Scenario {
             dataset: "HVLM_Model".to_owned(),
             days: 208 * 7,
             warmup_days: 52 * 7,
-            seed: 1,
-            cycle_time_limit_days: 50.32,
+            seeds: (1..=5).collect(),
+            cycle_time_limit_days: 49.52,
         }
     }
 
     /// Whether the fab kept flowing under the entry's strategy.
     pub fn flows(&self, entry: &Entry) -> bool {
-        entry.cycle_time_days <= self.cycle_time_limit_days
+        entry.score.cycle_time_days <= self.cycle_time_limit_days
     }
 
     /// Strategies that keep the fab flowing first, by fewer queue time
@@ -44,8 +46,9 @@ impl Scenario {
     /// the shorter mean cycle time, the nearest to flowing first, then by fewer
     /// violations. Ties go to the earlier submission.
     fn order(&self, a: &Entry, b: &Entry) -> Ordering {
-        let violations = a.queue_time_violated_percent.total_cmp(&b.queue_time_violated_percent);
-        let cycle_time = a.cycle_time_days.total_cmp(&b.cycle_time_days);
+        let (a_score, b_score) = (&a.score, &b.score);
+        let violations = a_score.queue_time_violated_percent.total_cmp(&b_score.queue_time_violated_percent);
+        let cycle_time = a_score.cycle_time_days.total_cmp(&b_score.cycle_time_days);
         let score = match (self.flows(a), self.flows(b)) {
             (true, true) => violations.then(cycle_time),
             (false, false) => cycle_time.then(violations),
@@ -53,6 +56,53 @@ impl Scenario {
             (false, true) => Ordering::Greater,
         };
         score.then_with(|| a.submitted.cmp(&b.submitted))
+    }
+}
+
+/// A strategy's run with one seed, counted since the warm-up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub seed: u64,
+    /// Critical queue time segments violated, in percent.
+    pub queue_time_violated_percent: f64,
+    /// Critical queue time segments completed.
+    pub queue_times: u64,
+    pub cycle_time_days: f64,
+    pub on_time_percent: f64,
+}
+
+/// A strategy's score: the means of its runs, one with each seed of the scenario.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Score {
+    /// Critical queue time segments violated, in percent: what ranks.
+    pub queue_time_violated_percent: f64,
+    /// The sample standard deviation of the runs' violated percents.
+    pub queue_time_violated_sd: f64,
+    /// Critical queue time segments completed in all runs.
+    pub queue_times: u64,
+    pub cycle_time_days: f64,
+    pub on_time_percent: f64,
+    /// In the order of the scenario's seeds.
+    pub runs: Vec<Run>,
+}
+
+impl Score {
+    /// The score of two runs or more.
+    pub fn of(runs: Vec<Run>) -> Score {
+        let count = runs.len() as f64;
+        let mean = |value: fn(&Run) -> f64| runs.iter().map(value).sum::<f64>() / count;
+        let violated = mean(|run| run.queue_time_violated_percent);
+        let squares: f64 = runs.iter().map(|run| (run.queue_time_violated_percent - violated).powi(2)).sum();
+        Score {
+            queue_time_violated_percent: violated,
+            queue_time_violated_sd: (squares / (count - 1.0)).sqrt(),
+            queue_times: runs.iter().map(|run| run.queue_times).sum(),
+            cycle_time_days: mean(|run| run.cycle_time_days),
+            on_time_percent: mean(|run| run.on_time_percent),
+            runs,
+        }
     }
 }
 
@@ -67,12 +117,8 @@ pub struct Entry {
     pub issue: u64,
     /// When the issue was last edited, as GitHub gives it (ISO 8601, UTC).
     pub submitted: String,
-    /// The score: critical queue time segments violated, in percent.
-    pub queue_time_violated_percent: f64,
-    /// Critical queue time segments completed.
-    pub queue_times: u64,
-    pub cycle_time_days: f64,
-    pub on_time_percent: f64,
+    #[serde(flatten)]
+    pub score: Score,
     /// The strategy as submitted, for anyone to open in the editor.
     pub strategy: serde_json::Value,
 }
@@ -117,18 +163,31 @@ impl Leaderboard {
 mod tests {
     use super::*;
 
+    fn run(seed: u64, violated: f64, cycle_time: f64) -> Run {
+        Run { seed, queue_time_violated_percent: violated, queue_times: 100, cycle_time_days: cycle_time, on_time_percent: 90.0 }
+    }
+
+    /// An entry whose two runs violate 1 point more and less than `violated`.
     fn entry(author: &str, violated: f64, cycle_time: f64, submitted: &str) -> Entry {
         Entry {
             name: format!("{author}'s"),
             author: author.to_owned(),
             issue: 1,
             submitted: submitted.to_owned(),
-            queue_time_violated_percent: violated,
-            queue_times: 100,
-            cycle_time_days: cycle_time,
-            on_time_percent: 90.0,
+            score: Score::of(vec![run(1, violated + 1.0, cycle_time), run(2, violated - 1.0, cycle_time)]),
             strategy: serde_json::json!({ "nodes": [], "keys": [] }),
         }
+    }
+
+    #[test]
+    fn scores_the_mean_of_the_runs() {
+        let score = Score::of(vec![run(1, 4.0, 40.0), run(2, 6.0, 41.0), run(3, 8.0, 42.0)]);
+        assert_eq!(
+            [score.queue_time_violated_percent, score.queue_time_violated_sd, score.cycle_time_days],
+            [6.0, 2.0, 41.0]
+        );
+        assert_eq!(score.queue_times, 300);
+        assert_eq!(score.runs.iter().map(|run| run.seed).collect::<Vec<_>>(), [1, 2, 3]);
     }
 
     fn authors(board: &Leaderboard) -> Vec<&str> {
@@ -148,10 +207,10 @@ mod tests {
     #[test]
     fn ranks_a_fab_that_clogs_after_every_one_that_flows() {
         let mut board = Leaderboard::new(Scenario::ranked());
-        board.enter(entry("a", 12.0, 50.32, "2026-12-18T10:00:00Z"));
+        board.enter(entry("a", 12.0, 49.52, "2026-12-18T10:00:00Z"));
         board.enter(entry("b", 3.0, 196.0, "2026-12-18T10:00:00Z"));
         board.enter(entry("c", 9.0, 76.0, "2026-12-18T10:00:00Z"));
-        assert_eq!(board.enter(entry("d", 1.0, 50.33, "2026-12-18T10:00:00Z")), Placement::Ranked(2));
+        assert_eq!(board.enter(entry("d", 1.0, 49.53, "2026-12-18T10:00:00Z")), Placement::Ranked(2));
         assert_eq!(board.enter(entry("e", 16.0, 41.9, "2026-12-18T10:00:00Z")), Placement::Ranked(2));
         assert_eq!(authors(&board), ["a", "e", "d", "c", "b"]);
     }
@@ -164,7 +223,7 @@ mod tests {
         assert_eq!(board.enter(entry("a", 12.0, 40.0, "2026-12-18T11:00:00Z")), Placement::Kept(2));
         assert_eq!(board.enter(entry("a", 10.0, 40.0, "2026-12-18T12:00:00Z")), Placement::Ranked(1));
         assert_eq!(authors(&board), ["a", "b"]);
-        assert_eq!(board.entries[0].queue_time_violated_percent, 10.0);
+        assert_eq!(board.entries[0].score.queue_time_violated_percent, 10.0);
         // Fewer violations do not make up for a fab that clogs.
         assert_eq!(board.enter(entry("a", 1.0, 60.0, "2026-12-18T13:00:00Z")), Placement::Kept(1));
     }
@@ -175,9 +234,10 @@ mod tests {
         board.enter(entry("a", 12.5, 40.25, "2026-12-18T10:00:00Z"));
         let json = serde_json::to_string(&board).unwrap();
         assert!(json.starts_with(
-            r#"{"scenario":{"dataset":"HVLM_Model","days":1456,"warmupDays":364,"seed":1,"cycleTimeLimitDays":50.32}"#
+            r#"{"scenario":{"dataset":"HVLM_Model","days":1456,"warmupDays":364,"seeds":[1,2,3,4,5],"cycleTimeLimitDays":49.52}"#
         ));
-        assert!(json.contains(r#""queueTimeViolatedPercent":12.5"#));
+        assert!(json.contains(r#""queueTimeViolatedPercent":12.5,"queueTimeViolatedSd":1.4142135623730951"#));
+        assert!(json.contains(r#""runs":[{"seed":1,"queueTimeViolatedPercent":13.5,"#));
         assert_eq!(serde_json::from_str::<Leaderboard>(&json).unwrap(), board);
     }
 }

@@ -56,6 +56,11 @@ export function StrategyEditor({ strategy, onChange, history }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const canvas = useRef<ReturnType<typeof createCanvas>>(null)
+  // The strategy the canvas edits, read when an edit is made.
+  const latest = useRef(strategy)
+  useEffect(() => {
+    latest.current = strategy
+  }, [strategy])
 
   /** Chooses formula `id`, or none, with the focus on the canvas for the shortcuts. */
   const select = useCallback((id: string | undefined) => {
@@ -68,7 +73,13 @@ export function StrategyEditor({ strategy, onChange, history }: Props) {
     const element = container.current
     if (!element) return
     const created = createCanvas(element, {
-      edit: onChange,
+      // An edit on the canvas is taken if the engine takes the strategy with it, else it says why not.
+      edit: (change) => {
+        const next = change(latest.current)
+        const problem = refusal(next)
+        setNotice(problem)
+        if (!problem) onChange(next)
+      },
       select,
       open: (formula) =>
         setWriting(
@@ -273,8 +284,8 @@ export function StrategyEditor({ strategy, onChange, history }: Props) {
         ) : (
           <p className={styles.hint}>
             Double-click the canvas to write a formula, or a formula to change it. Drag a name to the start
-            order to sort by it, and click a key to turn its order. Delete removes a formula, Ctrl+Z undoes,
-            Ctrl+C and Ctrl+V copy a formula.
+            order to sort by it, and click a key to turn its order; drag one to Hold to keep lots waiting
+            while it is not 0. Delete removes a formula, Ctrl+Z undoes, Ctrl+C and Ctrl+V copy a formula.
           </p>
         )}
       </div>

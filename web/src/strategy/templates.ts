@@ -1,9 +1,23 @@
-// Strategies to start from. The queue-time critical ratio is the rule of the CQT study; the apparent
-// tardiness cost, after the least setup, is the classic rule of Vepsalainen and Morton (1987), with a
-// fixed look-ahead of 72 hours where the original scales the mean processing time.
+// Strategies to start from. The queue-time critical ratio is the rule of the CQT study, and with a
+// stop it also holds a lot at the first step of a segment while the segment's queues are long, as
+// the study's stopping strategy does; the apparent tardiness cost, after the least setup, is the
+// classic rule of Vepsalainen and Morton (1987), with a fixed look-ahead of 72 hours where the
+// original scales the mean processing time.
 import type { Component, Strategy } from './strategy'
 
 const criticalRatio: Component = { id: 'cr', formula: 'due_hours / work_left_hours', at: [328, 168] }
+const queueTimeCriticalRatio: Component = {
+  id: 'qtcr',
+  formula:
+    'if(queue_time_left_hours > 0, queue_time_left_hours / queue_time_work_hours, queue_time_left_hours * queue_time_work_hours)',
+  at: [328, 24],
+}
+const queueTimeKeys: Strategy['keys'] = [
+  { by: 'priority', largest_first: true },
+  { by: 'setup_hours' },
+  { by: 'qtcr' },
+  { by: 'cr' },
+]
 
 export const TEMPLATES: Strategy[] = [
   { name: 'SMT2020 rules', nodes: [], keys: [] },
@@ -19,16 +33,18 @@ export const TEMPLATES: Strategy[] = [
   },
   {
     name: 'Queue-time critical ratio',
+    nodes: [queueTimeCriticalRatio, criticalRatio],
+    keys: queueTimeKeys,
+  },
+  {
+    name: 'Queue-time critical ratio with a stop',
     nodes: [
-      {
-        id: 'qtcr',
-        formula:
-          'if(queue_time_left_hours > 0, queue_time_left_hours / queue_time_work_hours, queue_time_left_hours * queue_time_work_hours)',
-        at: [328, 24],
-      },
+      queueTimeCriticalRatio,
       criticalRatio,
+      { id: 'full', formula: '(segment_queue_per_tool > 1) * (in_queue_time == 0)', at: [328, 312] },
     ],
-    keys: [{ by: 'priority', largest_first: true }, { by: 'setup_hours' }, { by: 'qtcr' }, { by: 'cr' }],
+    keys: queueTimeKeys,
+    hold: 'full',
   },
   {
     name: 'Apparent tardiness cost',

@@ -1,5 +1,5 @@
-//! A dispatching strategy as players draw it: named formulas and a start
-//! order.
+//! A dispatching strategy as players draw it: named formulas, a start order
+//! and a hold.
 //!
 //! When a tool is free, the strategy reads the [`LotMeasure`]s of every lot
 //! waiting at its tool group and the [`ToolMeasure`]s of the tool, works out
@@ -7,15 +7,20 @@
 //! starts the lot that comes first by the first key: the smallest value, or
 //! the largest for a key marked `largest_first`. Lots that tie go by the next
 //! key, and lots that tie on every key in arrival order. A value that is not a
-//! number (such as `∞ − ∞`) comes after every number.
+//! number (such as `∞ − ∞`) comes after every number. A lot whose hold is a
+//! number other than 0 is not started now: it waits for the next choice.
 //!
 //! A strategy is written as JSON; `docs/strategy.md` describes it:
 //!
 //! ```json
 //! {
 //!   "name": "Hot lots first, then the least slack",
-//!   "nodes": [{ "id": "slack", "formula": "due_hours - work_left_hours", "at": [232, 24] }],
-//!   "keys": [{ "by": "priority", "largest_first": true }, { "by": "slack" }]
+//!   "nodes": [
+//!     { "id": "slack", "formula": "due_hours - work_left_hours", "at": [232, 24] },
+//!     { "id": "full", "formula": "segment_queue_per_tool > 3", "at": [232, 168] }
+//!   ],
+//!   "keys": [{ "by": "priority", "largest_first": true }, { "by": "slack" }],
+//!   "hold": "full"
 //! }
 //! ```
 //!
@@ -76,6 +81,14 @@ pub(crate) enum LotMeasure {
     /// The raw processing time from the lot's step through the exit step of
     /// its queue time segment; 0 outside a segment.
     QueueTimeWorkHours,
+    /// The lots waiting at the tool group of the next step of the lot's
+    /// route, per tool of that group; 0 at the last step.
+    NextQueuePerTool,
+    /// If finishing the lot's step opens a critical queue time segment: the
+    /// most lots inside a segment waiting at one tool group of its later
+    /// steps, per tool of that group, which the stopping strategy of the CQT
+    /// study counts; else 0.
+    SegmentQueuePerTool,
 }
 
 names!(LotMeasure {
@@ -91,6 +104,8 @@ names!(LotMeasure {
     InQueueTime => "in_queue_time",
     QueueTimeLeftHours => "queue_time_left_hours",
     QueueTimeWorkHours => "queue_time_work_hours",
+    NextQueuePerTool => "next_queue_per_tool",
+    SegmentQueuePerTool => "segment_queue_per_tool",
 });
 
 /// What a strategy reads about the free tool and its tool group. It is the
@@ -213,8 +228,7 @@ impl Formula {
             Formula::Binary(operation, operands) => operation.apply(value(&operands[0]), value(&operands[1])),
             Formula::Function(function, a) => function.apply(value(a)),
             Formula::If(parts) => {
-                let condition = value(&parts[0]);
-                if condition.is_nan() || condition == 0.0 { value(&parts[2]) } else { value(&parts[1]) }
+                if is_true(value(&parts[0])) { value(&parts[1]) } else { value(&parts[2]) }
             }
         }
     }
@@ -231,6 +245,11 @@ impl Formula {
     }
 }
 
+/// Whether a condition holds: it is a number other than 0.
+fn is_true(condition: f64) -> bool {
+    !condition.is_nan() && condition != 0.0
+}
+
 /// A strategy as written: formulas named by `id`, read by name.
 #[derive(Deserialize)]
 struct Written {
@@ -239,6 +258,9 @@ struct Written {
     _name: Option<String>,
     nodes: Vec<WrittenComponent>,
     keys: Vec<WrittenKey>,
+    /// A lot measure or a formula: a lot for which it holds waits.
+    #[serde(default)]
+    hold: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +296,7 @@ pub(crate) type Keys = [f64; MAX_KEYS];
 pub struct Strategy {
     components: Vec<Formula>,
     keys: Vec<Key>,
+    hold: Option<Formula>,
 }
 
 impl Strategy {
@@ -283,26 +306,34 @@ impl Strategy {
         compile(&written).map_err(|error| Error::new(format!("strategy: {error}")))
     }
 
-    /// Whether the strategy has no keys: it then leaves each tool group the
-    /// ranking its dataset gives it.
-    pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+    /// Whether the strategy orders lots: without keys each tool group keeps
+    /// the ranking its dataset gives it.
+    pub fn orders(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// Whether the strategy holds lots back.
+    pub fn holds(&self) -> bool {
+        self.hold.is_some()
     }
 
     /// The keys of a lot whose measures `lot` gives, chosen by a tool whose
-    /// measures `tool` gives.
-    pub(crate) fn keys(&self, lot: impl Fn(LotMeasure) -> f64, tool: impl Fn(ToolMeasure) -> f64) -> Keys {
+    /// measures `tool` gives, or `None` if the strategy holds the lot.
+    pub(crate) fn keys(&self, lot: impl Fn(LotMeasure) -> f64, tool: impl Fn(ToolMeasure) -> f64) -> Option<Keys> {
         let mut values = [0.0; MAX_COMPONENTS];
         for (index, component) in self.components.iter().enumerate() {
             let value = component.value(&lot, &tool, &values[..index]);
             values[index] = value;
+        }
+        if self.hold.as_ref().is_some_and(|hold| is_true(hold.value(&lot, &tool, &values))) {
+            return None;
         }
         let mut keys = [0.0; MAX_KEYS];
         for (value, key) in keys.iter_mut().zip(&self.keys) {
             let read = key.formula.value(&lot, &tool, &values);
             *value = if key.largest_first { -read } else { read };
         }
-        keys
+        Some(keys)
     }
 }
 
@@ -354,22 +385,22 @@ fn compile(written: &Written) -> Result<Strategy> {
             .map_err(|problem| Error::new(format!("formula {:?}: {problem}", component.id)))?;
         parsed.push(formula);
     }
+    // A key or the hold reads one value of each lot: a lot measure or a formula.
+    let lot_value = |what: &str, name: &str| match resolve(name) {
+        Some(Formula::Tool(_)) => Err(Error::new(format!("{what} reads the free tool, which is the same for every lot"))),
+        Some(formula) => Ok(formula),
+        None => Err(Error::new(format!("{what} reads {name:?}, which is no lot measure or formula"))),
+    };
     let mut keys = Vec::with_capacity(written.keys.len());
     for (index, key) in written.keys.iter().enumerate() {
-        let formula = match resolve(&key.by) {
-            Some(Formula::Tool(_)) => {
-                return Err(Error::new(format!(
-                    "key {} reads the free tool, which is the same for every lot",
-                    index + 1
-                )));
-            }
-            Some(formula) => formula,
-            None => {
-                return Err(Error::new(format!("key {} reads {:?}, which is no lot measure or formula", index + 1, key.by)));
-            }
-        };
+        let formula = lot_value(&format!("key {}", index + 1), &key.by)?;
+        // Lots that tie on a key tie on it again, whichever way it sorts.
+        if let Some(earlier) = written.keys[..index].iter().position(|earlier| earlier.by == key.by) {
+            return Err(Error::new(format!("key {} orders by {:?}, as key {} does", index + 1, key.by, earlier + 1)));
+        }
         keys.push(Key { formula, largest_first: key.largest_first });
     }
+    let mut hold = written.hold.as_deref().map(|name| lot_value("the hold", name)).transpose()?;
 
     // Evaluation order: every formula after the formulas it reads.
     let order = evaluation_order(&mut parsed).map_err(|looped| Error::new(format!("formula {:?} reads its own result", components[looped].id)))?;
@@ -382,7 +413,8 @@ fn compile(written: &Written) -> Result<Strategy> {
     let mut components: Vec<Formula> = order.iter().map(|&index| ordered[index].take().expect("each formula once")).collect();
     components.iter_mut().for_each(&mut renumber);
     keys.iter_mut().for_each(|key| renumber(&mut key.formula));
-    Ok(Strategy { components, keys })
+    hold.iter_mut().for_each(&mut renumber);
+    Ok(Strategy { components, keys, hold })
 }
 
 /// The formulas in an order in which each comes after those it reads, or the
@@ -618,13 +650,17 @@ mod tests {
     /// The keys of a lot whose measures are their position in
     /// [`LotMeasure::ALL`] times 10: priority 10, wafers 20, …, chosen by a
     /// tool whose measures are their position times 100: queue_lots 100,
-    /// setup_run 200, batching 300.
-    fn keys(json: &str) -> Keys {
+    /// setup_run 200, batching 300; `None` if the strategy holds the lot.
+    fn evaluate(json: &str) -> Option<Keys> {
         fn place<T: PartialEq>(measures: &[T], measure: T) -> f64 {
             (measures.iter().position(|m| *m == measure).unwrap() + 1) as f64
         }
         let strategy = Strategy::from_json(json).unwrap();
         strategy.keys(|measure| 10.0 * place(LotMeasure::ALL, measure), |measure| 100.0 * place(ToolMeasure::ALL, measure))
+    }
+
+    fn keys(json: &str) -> Keys {
+        evaluate(json).expect("a lot the strategy does not hold")
     }
 
     /// The value of `formula` for that lot and tool.
@@ -721,8 +757,25 @@ mod tests {
 
     #[test]
     fn no_keys_leave_the_datasets_ranking() {
-        assert!(Strategy::from_json(r#"{ "nodes": [], "keys": [] }"#).unwrap().is_empty());
-        assert!(!Strategy::from_json(r#"{ "nodes": [], "keys": [{ "by": "priority" }] }"#).unwrap().is_empty());
+        let strategy = |json| Strategy::from_json(json).unwrap();
+        assert!(!strategy(r#"{ "nodes": [], "keys": [] }"#).orders());
+        assert!(strategy(r#"{ "nodes": [], "keys": [{ "by": "priority" }] }"#).orders());
+        let holding = strategy(r#"{ "nodes": [], "keys": [], "hold": "in_queue_time" }"#);
+        assert!(!holding.orders() && holding.holds());
+    }
+
+    #[test]
+    fn a_lot_waits_while_its_hold_is_a_number_other_than_zero() {
+        // wafers is 20; the formula reads it, so its order is checked too.
+        let hold = |formula: &str| {
+            let formula = serde_json::to_string(formula).unwrap();
+            evaluate(&format!(r#"{{ "nodes": [{{ "id": "h", "formula": {formula} }}], "keys": [{{ "by": "wafers" }}], "hold": "h" }}"#))
+        };
+        assert_eq!(hold("wafers > 25"), Some([20.0, 0.0, 0.0, 0.0]));
+        assert_eq!(hold("0 / 0"), Some([20.0, 0.0, 0.0, 0.0]));
+        assert_eq!(hold("wafers > 15"), None);
+        assert_eq!(hold("-1"), None);
+        assert_eq!(evaluate(r#"{ "nodes": [], "keys": [], "hold": "priority" }"#), None);
     }
 
     #[test]
@@ -752,6 +805,12 @@ mod tests {
         let cases = [
             (r#"{ "nodes": [], "keys": [{ "by": "queue_lots" }] }"#, "strategy: key 1 reads the free tool, which is the same for every lot"),
             (r#"{ "nodes": [], "keys": [{ "by": "x" }] }"#, "strategy: key 1 reads \"x\", which is no lot measure or formula"),
+            (
+                r#"{ "nodes": [], "keys": [{ "by": "wafers" }, { "by": "priority" }, { "by": "wafers", "largest_first": true }] }"#,
+                "strategy: key 3 orders by \"wafers\", as key 1 does",
+            ),
+            (r#"{ "nodes": [], "keys": [], "hold": "setup_run" }"#, "strategy: the hold reads the free tool, which is the same for every lot"),
+            (r#"{ "nodes": [], "keys": [], "hold": "x" }"#, "strategy: the hold reads \"x\", which is no lot measure or formula"),
             (
                 r#"{ "nodes": [{ "id": "a", "formula": "1" }, { "id": "a", "formula": "2" }], "keys": [] }"#,
                 "strategy: \"a\" names two formulas",

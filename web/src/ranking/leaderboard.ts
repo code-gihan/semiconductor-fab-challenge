@@ -4,14 +4,23 @@ import { useEffect, useState } from 'react'
 import { site } from '../content/site'
 import type { Strategy } from '../strategy/strategy'
 
-/** The run every strategy is ranked on. */
+/** The runs every strategy is ranked on: one with each seed. */
 export interface Scenario {
   dataset: string
   days: number
   warmupDays: number
-  seed: number
+  seeds: number[]
   /** The longest mean cycle time of a fab that keeps flowing: over it, lots pile up. */
   cycleTimeLimitDays: number
+}
+
+/** A strategy's run with one seed. */
+export interface Run {
+  seed: number
+  queueTimeViolatedPercent: number
+  queueTimes: number
+  cycleTimeDays: number
+  onTimePercent: number
 }
 
 export interface Entry {
@@ -21,11 +30,15 @@ export interface Entry {
   /** The issue the strategy was submitted in. */
   issue: number
   submitted: string
-  /** The score: critical queue time segments violated, in percent. */
+  /** The score, the mean over the runs: critical queue time segments violated, in percent. */
   queueTimeViolatedPercent: number
+  /** The sample standard deviation of the violations over the runs. */
+  queueTimeViolatedSd: number
+  /** Critical queue time segments completed, over all the runs. */
   queueTimes: number
   cycleTimeDays: number
   onTimePercent: number
+  runs: Run[]
   strategy: Strategy
 }
 

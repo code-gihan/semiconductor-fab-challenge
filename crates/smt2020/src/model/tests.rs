@@ -78,7 +78,11 @@ impl Observer<FabMessage> for Unobserved {
 type Run = Finished<FabMessage, Unobserved>;
 
 fn simulate(dataset: &Dataset, until: SimTime) -> Run {
-    let data = Arc::new(FabData::new(dataset, None, None, None));
+    simulate_by(dataset, None, until)
+}
+
+fn simulate_by(dataset: &Dataset, strategy: Option<&Strategy>, until: SimTime) -> Run {
+    let data = Arc::new(FabData::new(dataset, None, strategy, None));
     Simulator::new(fab(&data, 7), EventList::new(), Unobserved).run(until, SimTime::ZERO)
 }
 
@@ -126,6 +130,25 @@ fn cascading_tool_overlaps_consecutive_lots() {
     assert_eq!(time_in(tool, ToolState::Process), minutes(304));
     assert_eq!(time_in(tool, ToolState::Unload), minutes(1));
     assert_eq!(time_in(tool, ToolState::Idle), minutes(94));
+}
+
+#[test]
+fn idle_tools_choose_again_when_a_lot_arrives_under_a_hold() {
+    // Two tools, 60 min a lot, and lots start only after waiting an hour. A
+    // and B arrive at 0 and are held. When C arrives at 90, both idle tools
+    // choose again and take A and B; C, held, starts when a tool offers at
+    // 150 and finishes at 210.
+    let dataset = model(&[
+        ("tool.txt", &format!("{TOOL_HEADER}\nG,G,rule_HotLotFIRST,rank_FIFO,,,,,,,,2,A,Fab,")),
+        ("route.txt", "ROUTE,STEP,STNFAM,PTIME,PTUNITS,PTPER\nr,1,G,60,min,per_lot"),
+        ("order.txt", &orders(&[("A", "p", 0), ("B", "p", 0), ("C", "p", 90)])),
+    ]);
+    let json = r#"{ "nodes": [{ "id": "early", "formula": "waiting_hours < 1" }], "keys": [], "hold": "early" }"#;
+    let run = simulate_by(&dataset, Some(&Strategy::from_json(json).unwrap()), minutes(400));
+    let network = run.network();
+    let transducer = transducer(&network);
+    assert_eq!(completed(transducer), 3);
+    assert_eq!(completed_cycle_time(transducer), minutes(150 + 150 + 120));
 }
 
 #[test]
@@ -456,8 +479,10 @@ mod ranking {
         Waiting { lot, seq }
     }
 
+    const OFFER: Offer = Offer { setup: None, run: 0, idle: true };
+
     fn select_by(data: &FabData, now: SimTime, queue: &[Waiting]) -> Option<Selection> {
-        Selector::new(data, 0, 0, Offer { setup: None, run: 0, idle: true }, now).select(queue)
+        Selector::new(data, &Floor::new(1), 0, 0, OFFER, now).select(queue)
     }
 
     fn select(ranks: &[Rank], now: SimTime, queue: &[Waiting]) -> Option<Selection> {
@@ -517,7 +542,7 @@ mod ranking {
         let select = |strategy: &str| {
             let strategy = Strategy::from_json(strategy).unwrap();
             let data = FabData::new(&dataset(), None, Some(&strategy), None);
-            Selector::new(&data, 0, 0, Offer { setup: None, run: 4, idle: true }, now).select(&queue)
+            Selector::new(&data, &Floor::new(1), 0, 0, Offer { run: 4, ..OFFER }, now).select(&queue)
         };
         // A measure of the lots as the key, the smallest or the largest first.
         let by = |measure: &str, largest_first: bool| {
@@ -539,6 +564,34 @@ mod ranking {
         assert_eq!(lot_1_if("queue_lots", 3.0, "waiting_hours"), Some(Selection::Lot(0)));
         assert_eq!(lot_1_if("setup_run", 4.0, "waiting_hours"), Some(Selection::Lot(1)));
         assert_eq!(lot_1_if("batching", 0.0, "waiting_hours"), Some(Selection::Lot(1)));
+    }
+
+    #[test]
+    fn strategy_reads_the_queues_ahead_and_holds_lots() {
+        // Lot 0 is at step 1, which opens the segment; lot 1 at step 4, the
+        // last. At the one tool of the group wait a lot outside a segment and
+        // two inside one.
+        let day = SimTime::from_days(1);
+        let mut queue = [waiting(1, day, None), waiting(2, day, None)];
+        (queue[0].lot.step, queue[1].lot.step) = (StepIndex::new(0), StepIndex::new(3));
+        let floor = Floor::new(1);
+        for opened in [None, Some(SimTime::ZERO), Some(SimTime::ZERO)] {
+            floor.arrive(0, &waiting(3, day, opened).lot);
+        }
+        let select = |json: &str| {
+            let strategy = Strategy::from_json(json).unwrap();
+            let data = FabData::new(&dataset(), None, Some(&strategy), None);
+            Selector::new(&data, &floor, 0, 0, OFFER, SimTime::ZERO).select(&queue)
+        };
+        // Lot 0 opens a segment ahead of 2 lots per tool and goes on to 3 lots per tool; lot 1 to none.
+        let by = |measure: &str| select(&format!(r#"{{ "nodes": [], "keys": [{{ "by": "{measure}", "largest_first": true }}] }}"#));
+        assert_eq!([by("segment_queue_per_tool"), by("next_queue_per_tool")], [Some(Selection::Lot(0)), Some(Selection::Lot(0))]);
+        let next_queue = r#"{ "nodes": [{ "id": "three", "formula": "next_queue_per_tool == 3" }], "keys": [{ "by": "three" }] }"#;
+        assert_eq!(select(next_queue), Some(Selection::Lot(1)));
+        // A held lot waits; the dataset's ranking orders the others.
+        let hold = |above: u32| select(&format!(r#"{{ "nodes": [{{ "id": "full", "formula": "segment_queue_per_tool > {above}" }}], "keys": [], "hold": "full" }}"#));
+        assert_eq!([hold(1), hold(2)], [Some(Selection::Lot(1)), Some(Selection::Lot(0))]);
+        assert_eq!(select(r#"{ "nodes": [], "keys": [], "hold": "priority" }"#), None);
     }
 
     #[test]

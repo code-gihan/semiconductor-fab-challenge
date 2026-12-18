@@ -87,7 +87,7 @@ mod tests {
         let submission = Submission::from_issue(&issue(body)).unwrap();
         assert_eq!(submission.name, "Hot lots");
         assert_eq!(submission.json["keys"][0]["by"], "priority");
-        assert!(!submission.strategy.is_empty());
+        assert!(submission.strategy.orders());
     }
 
     #[test]

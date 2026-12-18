@@ -148,9 +148,92 @@ example, Chrome the WebAssembly build in a worker:
   about 200,000 lot releases. After loading, dataset 4 holds 13 MiB and its run 24 MiB.
 - Choosing another model on the site keeps the loaded one until the new one has loaded. With
   dataset 4 both are held for a moment and memory reaches 112 MiB.
-- The fab reports agree with the earlier implementation's comparison with AutoSched. On-time
-  delivery follows cycle time: it is 49 % (dataset 1) and 33 % (dataset 3) where the cycle time is
-  longer than AutoSched's, and 97 % and 92 % for datasets 2 and 4.
+- On-time delivery follows cycle time: it is 49 % (dataset 1) and 33 % (dataset 3), where the cycle
+  time is longer than AutoSched's (below), and 97 % and 92 % for datasets 2 and 4.
+
+### Check against AutoSched
+
+SMT2020 comes with the reports of AutoSched AP's own run of each dataset (`perf.rep`, `part.rep`,
+`stngrp.rep` and others in the model folder). Dataset 1 under the SMT2020 rules, the three years
+after the warm-up, seed 1, as the `run` example prints them:
+
+```sh
+cargo run --release -p smt2020 --example run -- crates/smt2020/data 1456 364 1
+```
+
+| Measure | AutoSched | This model |
+| --- | --- | --- |
+| Lots completed | 62,647 | 62,513 |
+| Mean WIP | 2,265 lots | 2,398 lots |
+| Mean cycle time | 39.58 days | 41.94 days |
+| part_3 / part_4 | 50.94 / 28.23 days | 54.18 / 29.65 days |
+| On time | 89.7 % | 49.2 % |
+| part_3 / part_4 | 89.3 / 90.1 % | 35.8 / 62.7 % |
+
+The tools spend their time alike. In every area the shares of time down, in maintenance,
+processing and idle agree within 3 points. Setup and processing split differently only at Implant
+and Litho, with the same time busy:
+
+| Area | AutoSched: setup / processing / idle | This model |
+| --- | --- | --- |
+| Implant | 10.3 / 47.7 / 21.1 % | 8.1 / 50.4 / 20.6 % |
+| Litho | 4.2 / 75.9 / 4.0 % | 2.6 / 75.8 / 5.6 % |
+
+The cycle time is 6 % longer, and the extra time is spent waiting at a few tool groups: lithography
+tools that lots are dedicated to (lot-to-lens dedication) hold more lots on average (Litho_FE_111
++47, Litho_FE_92 +40, Litho_BE_110 +33), and so does Implant (+44 in all), while LithoTrack holds 66
+fewer. AutoSched's LithoTrack tool groups set up on about 94 % of their visits to a step with a
+setup, this model's on 50 to 62 %, with the same setup times and the same documented rules
+(`rank_HP`, `rank_RSETUP`, `rank_FIFO`). Run without the dedication, the mean cycle time is 41.13
+days (part_3 53.2, part_4 29.07): the dedication accounts for about a third of the difference. The
+rest lies in details of AutoSched's dispatching that SMT2020's documentation does not give. On-time
+delivery falls further than the cycle time rises because the due dates leave little room past
+AutoSched's cycle times: with 3.2 more days, most part_3 lots are late.
+
+The ranking compares strategies on this model. A finding carries over to AutoSched as far as the
+two agree, which the next check measures for the critical queue times.
+
+### Check against the CQT study
+
+Kopp, Hassoun, Kalir and Mönch ("Integrating critical queue time constraints into SMT2020
+simulation models", WSC 2020) ran dispatching schemes for the critical queue times in AutoSched AP
+11.3.0: dataset 2, two years with a year of warm-up, ten replications. BASE sorts by priority, least
+setup and critical ratio; QTCR puts the queue-time critical ratio before the critical ratio. Both
+written as strategies ([`strategy.md`](strategy.md)) and run on dataset 2 with the seeds 1 to 5,
+the means of the five runs against Table 5 of the study:
+
+| Measure | BASE, study | BASE, this model | QTCR, study | QTCR, this model |
+| --- | --- | --- | --- | --- |
+| Segments violated | 17.5 % | 16.88 % (16.33 to 17.31) | 9.4 % | 10.11 % (9.64 to 10.62) |
+| Violated by over 1 / 2 / 4 hours | 15.6 / 14.1 / 11.7 % | 14.86 / 13.42 / 11.16 % | 7.7 / 6.5 / 4.8 % | 8.35 / 7.08 / 5.29 % |
+| Mean violation | 1.92 h | 1.91 h | 0.71 h | 0.80 h |
+| Mean earliness | 2.31 h | 2.12 h | 2.56 h | 2.32 h |
+| Mean cycle time | 37.7 days | 37.88 days | 37.5 days | 37.95 days |
+| On time | 92.7 % | 97.8 % | 93.4 % | 90.75 % |
+
+- Violations are counted over the lots that complete a segment. The mean violation and the mean
+  earliness are taken over all of them: a lot that kept its time counts no violation, and one that
+  broke it no earliness.
+- The study gives the cycle time and on-time share of regular lots, this model those of all lots.
+- The queue-time figures agree within about a point, and QTCR cuts the violations by 46 % in the
+  study and by 40 % here. On-time delivery does not agree: QTCR lowers it here by 7 points.
+
+```json
+{
+  "name": "BASE",
+  "nodes": [{ "id": "cr", "formula": "due_hours / work_left_hours" }],
+  "keys": [{ "by": "priority", "largest_first": true }, { "by": "setup_hours" }, { "by": "cr" }]
+}
+```
+
+QTCR is the editor's template of that name. Dataset 2 is not carried by the site; with the SMT2020
+download:
+
+```sh
+cargo run --release -p smt2020 --example run -- "<SMT2020>/AutoSched/dataset 2/LVHM_Model" 730 365 1 base.json
+```
+
+A run takes about 80 seconds.
 
 ## In the browser
 
