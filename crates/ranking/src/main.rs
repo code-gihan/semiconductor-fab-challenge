@@ -2,7 +2,7 @@
 //! in two steps so that runs of several submissions can overlap:
 //!
 //! ```text
-//! ranking score <SMT2020 dataset folder> <issue.json> <entry.json>
+//! ranking score <issue.json> <entry.json>
 //! ranking enter <entry.json> <leaderboard.json>
 //! ```
 //!
@@ -30,14 +30,14 @@ use smt2020::{Column, Config, Dataset, Report, SimTime, Simulation, Strategy};
 use leaderboard::{Entry, Leaderboard, Placement, Scenario};
 use submission::{Issue, Submission};
 
-const USAGE: &str = "usage: ranking score <SMT2020 dataset folder> <issue.json> <entry.json>\n       \
+const USAGE: &str = "usage: ranking score <issue.json> <entry.json>\n       \
                      ranking enter <entry.json> <leaderboard.json>";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let done = match arguments.as_slice() {
-        ["score", dataset, issue, entry] => score(Path::new(dataset), Path::new(issue), Path::new(entry)),
+        ["score", issue, entry] => score(Path::new(issue), Path::new(entry)),
         ["enter", entry, leaderboard] => enter(Path::new(entry), Path::new(leaderboard)),
         _ => Err(USAGE.into()),
     };
@@ -55,17 +55,14 @@ fn main() -> ExitCode {
 
 /// Runs the issue's strategy and writes its entry; returns the comment for a
 /// strategy that cannot be ranked, or nothing.
-fn score(dataset: &Path, issue: &Path, entry: &Path) -> Result<String, Box<dyn Error>> {
+fn score(issue: &Path, entry: &Path) -> Result<String, Box<dyn Error>> {
     let issue: Issue = serde_json::from_str(&std::fs::read_to_string(issue)?)?;
     let submission = match Submission::from_issue(&issue) {
         Ok(submission) => submission,
         Err(problem) => return Ok(refusal(&problem)),
     };
     let scenario = Scenario::ranked();
-    let dataset = Dataset::load(dataset)?;
-    if dataset.name() != scenario.dataset {
-        return Err(format!("the ranked scenario runs {}, not {}", scenario.dataset, dataset.name()).into());
-    }
+    let dataset = Dataset::hvlm()?;
     let score = run(&dataset, submission.strategy, &scenario)?;
     // With no lot finished, the means are not numbers, which an entry cannot hold.
     if score.cycle_time_days.is_nan() {
@@ -187,17 +184,11 @@ mod tests {
         assert!(refusal("a ```` b").contains("`````text\na ```` b\n`````"));
     }
 
-    /// Runs the SMT2020 rules on the ranked scenario, from the folder
-    /// `SMT2020_DATA` names (by default `data/SMT2020`), as the data tests of
-    /// smt2020 do.
+    /// Runs the SMT2020 rules on the ranked scenario.
     #[test]
-    #[ignore = "needs the SMT2020 data and about two minutes"]
+    #[ignore = "takes about two minutes"]
     fn the_cycle_time_limit_is_a_fifth_over_the_rules() {
-        let root = std::env::var_os("SMT2020_DATA").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/SMT2020"),
-            std::path::PathBuf::from,
-        );
-        let dataset = Dataset::load(root.join("AutoSched/dataset 1")).unwrap();
+        let dataset = Dataset::hvlm().unwrap();
         let scenario = Scenario::ranked();
         let no_keys = Strategy::from_json(r#"{ "nodes": [], "keys": [] }"#).unwrap();
         let rules = run(&dataset, no_keys, &scenario).unwrap();

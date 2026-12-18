@@ -1,6 +1,6 @@
-//! The SMT2020 fab: load a dataset, run it, read its reports.
+//! The SMT2020 fab: run dataset 1 and read its reports.
 
-use js_sys::{Array, Float64Array, Function, Object, Reflect, Uint8Array};
+use js_sys::{Array, Float64Array, Function, Object, Reflect};
 use smt2020::{Column, Config, Dataset, Report, SimTime, Simulation, Strategy, Table, Week};
 use wasm_bindgen::prelude::*;
 
@@ -10,24 +10,9 @@ pub struct FabDataset(Dataset);
 
 #[wasm_bindgen]
 impl FabDataset {
-    /// Loads the AutoSched model `name`. `read(file)` returns the contents of a file of the model
-    /// folder as a `Uint8Array`, or `undefined` if the folder has no such file. Only the files the
-    /// model uses are read.
-    pub fn load(name: &str, read: &Function) -> Result<FabDataset, JsError> {
-        Dataset::from_reader(name, |file| {
-            let contents = read
-                .call1(&JsValue::NULL, &JsValue::from_str(file))
-                .map_err(|error| smt2020::Error::new(format!("{file}: {}", describe(&error))))?;
-            if contents.is_undefined() {
-                return Ok(None);
-            }
-            let bytes = contents
-                .dyn_into::<Uint8Array>()
-                .map_err(|_| smt2020::Error::new(format!("{file}: the contents must be a Uint8Array")))?;
-            Ok(Some(bytes.to_vec()))
-        })
-        .map(FabDataset)
-        .map_err(js_error)
+    /// SMT2020 dataset 1 (`HVLM_Model`), the fab the ranking scores, which the engine carries.
+    pub fn hvlm() -> Result<FabDataset, JsError> {
+        Dataset::hvlm().map(FabDataset).map_err(js_error)
     }
 
     #[wasm_bindgen(getter)]
@@ -105,15 +90,6 @@ pub fn check_strategy(strategy: &str) -> Result<(), JsError> {
 
 fn js_error(error: smt2020::Error) -> JsError {
     JsError::new(&error.to_string())
-}
-
-/// The message of a thrown JavaScript value.
-fn describe(error: &JsValue) -> String {
-    error
-        .dyn_ref::<js_sys::Error>()
-        .map(|error| String::from(error.message()))
-        .or_else(|| error.as_string())
-        .unwrap_or_else(|| format!("{error:?}"))
 }
 
 fn set(object: &Object, name: &str, value: &JsValue) {

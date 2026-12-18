@@ -3,48 +3,40 @@
 // fixed look-ahead of 72 hours where the original scales the mean processing time.
 import type { Component, Strategy } from './strategy'
 
-const hotFirst: Component = { id: 'hot', op: 'multiply', in: [{ lot: 'priority' }, { value: -1 }], at: [232, 24] }
+const criticalRatio: Component = { id: 'cr', formula: 'due_hours / work_left_hours', at: [328, 168] }
 
 export const TEMPLATES: Strategy[] = [
   { name: 'SMT2020 rules', nodes: [], keys: [] },
   {
     name: 'Hot lots first, then first come',
-    nodes: [hotFirst],
-    keys: [{ node: 'hot' }],
+    nodes: [],
+    keys: [{ by: 'priority', largest_first: true }],
   },
   {
     name: 'Critical ratio',
-    nodes: [hotFirst, { id: 'cr', op: 'divide', in: [{ lot: 'due_hours' }, { lot: 'work_left_hours' }], at: [232, 168] }],
-    keys: [{ node: 'hot' }, { node: 'cr' }],
+    nodes: [criticalRatio],
+    keys: [{ by: 'priority', largest_first: true }, { by: 'cr' }],
   },
   {
     name: 'Queue-time critical ratio',
     nodes: [
-      hotFirst,
-      { id: 'ratio', op: 'divide', in: [{ lot: 'queue_time_left_hours' }, { lot: 'queue_time_work_hours' }], at: [232, 152] },
-      { id: 'late', op: 'multiply', in: [{ lot: 'queue_time_left_hours' }, { lot: 'queue_time_work_hours' }], at: [232, 296] },
       {
         id: 'qtcr',
-        op: 'if',
-        compare: 'greater',
-        in: [{ lot: 'queue_time_left_hours' }, { value: 0 }, { node: 'ratio' }, { node: 'late' }],
-        at: [416, 184],
+        formula:
+          'if(queue_time_left_hours > 0, queue_time_left_hours / queue_time_work_hours, queue_time_left_hours * queue_time_work_hours)',
+        at: [328, 24],
       },
-      { id: 'cr', op: 'divide', in: [{ lot: 'due_hours' }, { lot: 'work_left_hours' }], at: [416, 352] },
+      criticalRatio,
     ],
-    keys: [{ node: 'hot' }, { lot: 'setup_hours' }, { node: 'qtcr' }, { node: 'cr' }],
+    keys: [{ by: 'priority', largest_first: true }, { by: 'setup_hours' }, { by: 'qtcr' }, { by: 'cr' }],
   },
   {
     name: 'Apparent tardiness cost',
     nodes: [
-      { id: 'slack', op: 'subtract', in: [{ lot: 'due_hours' }, { lot: 'work_left_hours' }], at: [232, 24] },
-      { id: 'ahead', op: 'max', in: [{ node: 'slack' }, { value: 0 }], at: [416, 24] },
-      { id: 'scaled', op: 'divide', in: [{ node: 'ahead' }, { value: -72 }], at: [416, 168] },
-      { id: 'urgency', op: 'exp', in: [{ node: 'scaled' }], at: [416, 312] },
-      { id: 'weight', op: 'divide', in: [{ lot: 'priority' }, { lot: 'process_hours' }], at: [232, 352] },
-      { id: 'atc', op: 'multiply', in: [{ node: 'weight' }, { node: 'urgency' }], at: [600, 312] },
+      { id: 'slack', formula: 'due_hours - work_left_hours', at: [328, 24] },
+      { id: 'atc', formula: 'priority / process_hours * exp(max(slack, 0) / -72)', at: [328, 168] },
     ],
-    keys: [{ lot: 'setup_hours' }, { node: 'atc', largest_first: true }],
+    keys: [{ by: 'setup_hours' }, { by: 'atc', largest_first: true }],
   },
 ]
 

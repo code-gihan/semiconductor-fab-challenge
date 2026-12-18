@@ -83,10 +83,10 @@ mod tests {
 
     #[test]
     fn reads_the_strategy_the_issue_form_writes() {
-        let body = "### Strategy\n\n```json\n{ \"name\": \"Hot\\tlots\", \"nodes\": [], \"keys\": [{ \"lot\": \"priority\" }] }\n```\n";
+        let body = "### Strategy\n\n```json\n{ \"name\": \"Hot\\tlots\", \"nodes\": [], \"keys\": [{ \"by\": \"priority\" }] }\n```\n";
         let submission = Submission::from_issue(&issue(body)).unwrap();
         assert_eq!(submission.name, "Hot lots");
-        assert_eq!(submission.json["keys"][0]["lot"], "priority");
+        assert_eq!(submission.json["keys"][0]["by"], "priority");
         assert!(!submission.strategy.is_empty());
     }
 
@@ -94,7 +94,10 @@ mod tests {
     fn explains_what_cannot_be_ranked() {
         let refusal = |body: &str| Submission::from_issue(&issue(body)).err().unwrap();
         assert_eq!(refusal("no strategy here"), "The issue holds no strategy: put its JSON between ``` lines.");
-        assert_eq!(refusal("```\n{ \"nodes\": [], \"keys\": [{ \"value\": 1 }] }\n```"), "strategy: key 1 is a fixed number: a key must vary from lot to lot");
+        assert_eq!(
+            refusal("```\n{ \"nodes\": [], \"keys\": [{ \"by\": \"queue_lots\" }] }\n```"),
+            "strategy: key 1 reads the free tool, which is the same for every lot"
+        );
         assert!(refusal("```json\n{ \"keys\": \n```").starts_with("strategy: EOF while parsing"));
     }
 

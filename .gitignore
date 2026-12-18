@@ -1,7 +1,7 @@
 # Rust
 target/
 
-# SMT2020 data: not redistributed here; the data tests read it from this folder
+# The full SMT2020 data, for the tests of datasets 2 to 4 (dataset 1 is in crates/smt2020/data)
 /data/
 
 # wasm-bindgen output (generated from the Rust crate)

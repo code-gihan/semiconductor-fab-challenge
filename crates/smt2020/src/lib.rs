@@ -4,7 +4,7 @@
 //! ```no_run
 //! use smt2020::{Config, Dataset, Report, SimTime, Simulation};
 //!
-//! let dataset = Dataset::load("data/SMT2020/AutoSched/dataset 1")?;
+//! let dataset = Dataset::hvlm()?;
 //! let config = Config { warmup: SimTime::from_days(365), ..Config::default() };
 //! let run = Simulation::new(&dataset, &config, |_week| {})?.run(SimTime::from_days(4 * 365))?;
 //! println!("{}", run.report(Report::Products));

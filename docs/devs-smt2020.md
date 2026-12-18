@@ -66,11 +66,19 @@ reproducible.
 
 ### Data
 
-The SMT2020 data is not in this repository. A dataset is read from an AutoSched model folder
-(`options.def` and the files it lists):
+Dataset 1 (`HVLM_Model`, high volume and low mix) is part of the crate: the files of its AutoSched
+model that the parser reads, as FernUniversität in Hagen publishes them, are in
+[`crates/smt2020/data/HVLM_Model.asd`](../crates/smt2020/data/HVLM_Model.asd) and built into the
+engine. The site and the ranking both run it, from the same bytes:
 
 ```rust
-let dataset = Dataset::load("data/SMT2020/AutoSched/dataset 1")?;
+let dataset = Dataset::hvlm()?;
+```
+
+Another dataset is read from an AutoSched model folder (`options.def` and the files it lists):
+
+```rust
+let dataset = Dataset::load("data/SMT2020/AutoSched/dataset 2")?;
 ```
 
 Hosts without a file system pass a reader instead: `Dataset::from_reader(name, |file| …)` is asked
@@ -91,13 +99,14 @@ cargo run --release -p smt2020 --example run -- "<AutoSched model folder>" <days
 step flow-factor reports as tables. `Config::ranks` replaces every tool group's lot ranking with
 one list of criteria (`priority`, `least_setup`, `fifo`, `critical_ratio`,
 `queue_time_critical_ratio`, `queue_time_slack`), applied in order. `Config::strategy` replaces it
-with a strategy built from components instead ([`strategy.md`](strategy.md)).
+with a strategy of named formulas instead ([`strategy.md`](strategy.md)).
 
 ### Tests
 
-`cargo test -p smt2020` runs the mechanism tests on small hand-computable fabs. The tests that
-load the published datasets are ignored by default; they read the data from the folder
-`SMT2020_DATA` names (by default `data/SMT2020`, which git ignores):
+`cargo test -p smt2020` runs the mechanism tests on small hand-computable fabs and checks dataset 1
+against the published model description. The tests of the other datasets, and of loading a model
+folder, are ignored by default; they read the data from the folder `SMT2020_DATA` names (by default
+`data/SMT2020`, which git ignores):
 
 ```sh
 SMT2020_DATA="<folder with AutoSched/dataset 1..4>" cargo test --release -p smt2020 -- --ignored
@@ -145,13 +154,11 @@ example, Chrome the WebAssembly build in a worker:
 
 ## In the browser
 
-`sim-wasm` exports `FabDataset.load(name, read)` and `runFab(dataset, days, warmupDays, seed,
-strategy, onWeek)`, where `strategy` is the strategy's JSON. The worker ([`web/src/engine/fab.worker.ts`](../web/src/engine/fab.worker.ts)):
+`sim-wasm` exports `FabDataset.hvlm()` and `runFab(dataset, days, warmupDays, seed, strategy,
+onWeek)`, where `strategy` is the strategy's JSON. The worker ([`web/src/engine/fab.worker.ts`](../web/src/engine/fab.worker.ts)):
 
-- reads the files of the model folder the visitor chooses with `FileReaderSync`, file by file as
-  the parser asks for them; nothing is uploaded;
-- keeps one dataset in WebAssembly memory and frees it when another replaces it, keeping it if the
-  new one fails to load;
+- builds dataset 1 once as it starts, from the data the engine carries, and keeps it in WebAssembly
+  memory for its life;
 - posts each simulated week as it passes (`onWeek`), then the reports as plain objects of typed
   arrays, which need no freeing.
 
@@ -159,22 +166,19 @@ Everything is driven by events: worker messages, input events, and a `ResizeObse
 chart's width. There is no polling and no timer.
 
 Measured on dataset 1, 13 weeks (27.1 million transitions): about 8.7 s, and 8 MB of WebAssembly
-memory that stayed the same over repeated runs and dataset reloads. The full cycle is measured
+memory that stayed the same over repeated runs. The full cycle is measured
 above.
 
 ### End-to-end tests
 
 [`web/e2e`](../web/e2e) holds Playwright tests that drive the site in the installed Chrome. They
-cover the first screen, the engine benchmark, the strategy editor (templates, the inspector, wiring
-on the canvas, refused loops), submitting and opening ranked strategies, the ranking read from the
-repository, runs that repeat their results, refused folders, and a run on each of the four
-datasets.
+cover the first screen, the engine benchmark, the strategy editor (templates, formulas written in
+place with names clicked in, keys dragged and turned, the shortcuts, refused formulas and keys, JSON),
+submitting and opening ranked strategies, the ranking read from the repository, and the fab that
+runs again with every change and repeats its results.
 
 ```sh
 cd web
 npm run e2e                                                    # the deployed site
 E2E_BASE_URL=http://localhost:4173/semiconductor-fab-challenge/ npm run e2e   # npm run preview
 ```
-
-The fab tests need the SMT2020 data and are skipped without it. They read it from the folder
-`SMT2020_DATA` names, as the Rust data tests do.

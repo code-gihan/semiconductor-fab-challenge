@@ -11,74 +11,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem 1.5rem;
   padding: 0.75rem var(--pad);
   background: var(--surface);
-}
-
-.group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.75rem var(--pad);
-  background: var(--surface);
-  font-size: var(--step-small);
-}
-
-.toolbar .group {
-  padding: 0;
-}
-
-.group > span,
-.name > span,
-.field > span:first-child {
-  color: var(--muted);
-}
-
-.group > span {
-  min-width: 4.5rem;
-}
-
-.tool,
-.quiet {
-  min-height: 40px;
-  padding: 0 0.875rem;
-  border: 0;
-  border-radius: var(--radius);
-  cursor: pointer;
-  transition:
-    background-color 160ms var(--ease-out),
-    color 160ms var(--ease-out),
-    transform 160ms var(--ease-out);
-}
-
-.tool {
-  background: var(--surface-2);
-}
-
-.tool:hover {
-  background: var(--steel);
-}
-
-.tool:active,
-.quiet:active {
-  transform: scale(0.97);
-}
-
-.tool:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.quiet {
-  background: none;
-  color: var(--muted);
-}
-
-.quiet:hover {
-  color: var(--ink);
 }
 
 .name {
@@ -88,119 +23,120 @@
   font-size: var(--step-small);
 }
 
+.name > span {
+  color: var(--muted);
+}
+
 .name input {
-  width: 18rem;
+  width: 16rem;
 }
 
 .name input,
-.field input,
-.field select,
-.rows select,
-.rows input {
+.name select {
   min-width: 0;
   min-height: 40px;
   padding: 0 0.625rem;
   border: 0;
   border-radius: var(--radius);
   background: var(--surface-2);
-  font-variant-numeric: tabular-nums;
 }
 
-/* The canvas and the inspector: side by side where the canvas can still be drawn at full size. */
-.workspace {
-  display: grid;
-  gap: 2px;
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.tool {
+  min-height: 40px;
+  padding: 0 0.875rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: var(--step-small);
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.tool:hover {
+  background: var(--steel);
+}
+
+.tool:active {
+  transform: scale(0.97);
+}
+
+.tool:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .board {
   display: grid;
-  align-content: start;
   gap: 0.75rem;
   padding: var(--pad);
   background: var(--surface);
 }
 
-/* Narrower than the drawing's least width, the canvas scrolls sideways. */
+/* Narrower than the drawing's least width, the canvas scrolls sideways. The field writes over it. */
 .canvas {
+  position: relative;
   overflow-x: auto;
+  border-radius: var(--radius);
+}
+
+.canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hint,
+.problem {
+  max-width: 75ch;
+  font-size: var(--step-small);
 }
 
 .hint {
   color: var(--muted);
-  font-size: var(--step-small);
-}
-
-.inspector {
-  display: grid;
-  align-content: start;
-  justify-items: start;
-  gap: 1rem;
-  padding: var(--pad);
-  background: var(--surface);
-}
-
-.inspector > * {
-  max-width: 100%;
-}
-
-.inspector h3 {
-  font-size: var(--step-lead);
-}
-
-.inspector p {
-  max-width: 60ch;
-}
-
-.field {
-  display: grid;
-  gap: 0.375rem;
-  width: 100%;
-  font-size: var(--step-small);
 }
 
 .problem {
   color: #ff8a80;
 }
 
-.rows {
+/* A formula being written, over its place on the canvas. */
+.writing {
+  position: absolute;
+  z-index: 1;
   display: grid;
-  gap: 2px;
-  width: 100%;
-}
-
-/* A row names an input or a key, says where it comes from, and holds its number or its removal. */
-.rows li {
-  display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr);
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  padding: 0.5rem 0.75rem;
+  gap: 0.5rem;
+  width: min(28rem, 100%);
+  padding: 0.75rem;
+  border-radius: var(--radius);
   background: var(--surface-2);
-  font-size: var(--step-small);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5); /* taste-skill-ignore: an overlay over the canvas */
 }
 
-.rows li > :nth-child(n + 3) {
-  grid-column: 2;
-  justify-self: start;
+.writing textarea {
+  width: 100%;
+  padding: 0.625rem;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
 }
 
-.rows select,
-.rows input {
-  background: var(--steel);
+.writing textarea[aria-invalid='true'] {
+  border-color: #ff8a80;
 }
 
-.measures {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.measures dt {
-  font-weight: 600;
-}
-
-.measures dd {
-  color: var(--muted);
-  font-size: var(--step-small);
+.writing textarea:focus {
+  outline: none;
 }
 
 /* The strategy as JSON, folded away under the editor. */
@@ -242,13 +178,7 @@
   justify-self: start;
 }
 
-@media (min-width: 1200px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr) 22rem;
-  }
-}
-
-/* The canvas. Its text is the site's; the input is light, the output amber, the parts between steel. */
+/* The canvas. Its text is the site's; the input is light, the output amber, the formulas steel. */
 .canvas :global(svg) {
   display: block;
   font-family: var(--font-text);
@@ -266,7 +196,7 @@
   fill: var(--accent);
 }
 
-.canvas :global(.joint-type-strategy-component) {
+.canvas :global(.joint-type-strategy-formula) {
   cursor: move;
 }
 
@@ -276,23 +206,23 @@
   font-weight: 700;
 }
 
-.canvas :global(.subtitle) {
-  fill: var(--muted);
+.canvas :global(.formula) {
+  fill: var(--ink);
   font-size: 12px;
 }
 
 .canvas :global(.port-label) {
   fill: var(--ink);
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 
 .canvas :global(:is(.joint-type-strategy-input, .joint-type-strategy-output) :is(.title, .port-label)) {
   fill: var(--light-ink);
 }
 
-.canvas :global(:is(.joint-type-strategy-input, .joint-type-strategy-output) .subtitle) {
-  fill: var(--light-muted);
+/* A key's name is clicked to turn its order. */
+.canvas :global(.joint-type-strategy-output .port-label) {
+  cursor: pointer;
 }
 
 .canvas :global(.port) {
@@ -320,11 +250,6 @@
   stroke-width: 3;
 }
 
-.canvas :global(.joint-type-strategy-input[data-selected='true'] > .body),
-.canvas :global(.joint-type-strategy-output[data-selected='true'] > .body) {
-  stroke: var(--muted);
-}
-
 .canvas :global(.wire) {
   fill: none;
   stroke: var(--muted);
@@ -339,7 +264,19 @@
   cursor: pointer;
 }
 
-.canvas :global(.joint-link:hover .wire) {
+/* A wire into a formula only shows what the formula reads: quieter, and nothing to do with it. */
+.canvas :global(.joint-type-strategy-readwire .wire) {
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  opacity: 0.6;
+}
+
+.canvas :global(.joint-type-strategy-readwire .wire-wrapper) {
+  pointer-events: none;
+}
+
+.canvas :global(.joint-type-strategy-keywire:hover .wire) {
   stroke: var(--accent);
 }
 

@@ -2,8 +2,9 @@
 //! description (Kopp et al. 2020; AutoSched model documentation), and of
 //! datasets built from edited input tables.
 //!
-//! The SMT2020 data is not part of the repository: these tests read it from
-//! the folder `SMT2020_DATA` names, by default `data/SMT2020`, and run with
+//! Dataset 1 is part of the crate ([`Dataset::hvlm`]). The tests of the
+//! others, and of loading a model folder, read the SMT2020 data from the
+//! folder `SMT2020_DATA` names, by default `data/SMT2020`, and run with
 //! `cargo test -p smt2020 -- --ignored`.
 
 use std::path::PathBuf;
@@ -40,9 +41,8 @@ fn queue_time_counts(dataset: &Dataset) -> Vec<usize> {
 }
 
 #[test]
-#[ignore = "needs the SMT2020 data"]
 fn dataset_1_high_volume_low_mix() {
-    let dataset = load(1);
+    let dataset = Dataset::hvlm().unwrap();
     assert_eq!(dataset.name(), "HVLM_Model");
     assert_eq!(dataset.tool_groups.len(), 106);
     assert_eq!(tool_count(&dataset), 1443);
@@ -128,9 +128,8 @@ fn dataset_4_with_engineering_lots() {
 }
 
 #[test]
-#[ignore = "needs the SMT2020 data"]
 fn route_3_mechanisms_are_read() {
-    let dataset = load(1);
+    let dataset = Dataset::hvlm().unwrap();
     let route = &dataset.products.iter().find(|product| product.route == "r_3").unwrap().steps;
     let step = |name: &str| route.iter().find(|step| step.name == name).unwrap();
     let index = |name: &str| StepIndex::new(route.iter().position(|step| step.name == name).unwrap());

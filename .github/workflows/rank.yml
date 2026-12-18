@@ -34,27 +34,11 @@ jobs:
       - name: Build the ranking tool
         run: cargo build --release --locked -p ranking
 
-      # The SMT2020 data is not in the repository: it comes from its publisher and is kept between
-      # runs. The key is the date the publisher last changed the file.
-      - name: Keep the SMT2020 data
-        id: data
-        uses: actions/cache@v6
-        with:
-          path: smt2020.zip
-          key: smt2020-2023-03-02
-
-      - name: Download the SMT2020 data
-        if: steps.data.outputs.cache-hit != 'true'
-        run: >-
-          curl --fail --location --silent --show-error --output smt2020.zip
-          https://p2schedgen.fernuni-hagen.de/fileadmin/ess/uploads_p2schedgen/SMT2020/SMT2020.zip
-
+      # The ranking tool carries the SMT2020 data it scores on, as the site's engine does.
       - name: Score the strategy
         run: |
-          unzip -q -o smt2020.zip -d smt2020
-          dataset=$(find smt2020 -type d -path '*AutoSched/dataset 1' -print -quit)
           gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json number,author,body,updatedAt > issue.json
-          target/release/ranking score "$dataset" issue.json entry.json > comment.md
+          target/release/ranking score issue.json entry.json > comment.md
 
       # Another run may publish first: then the leaderboard is read again and the entry entered again.
       - name: Enter it in the leaderboard

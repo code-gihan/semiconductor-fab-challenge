@@ -1,31 +1,36 @@
-// Where the components of a strategy are drawn, in the canvas's own coordinates (canvas.ts): in a
-// grid of places between the inputs and the output. This module brings no JointJS, so the page can
-// place a strategy it opens before the editor has loaded.
-import type { Component, Strategy } from './strategy'
+// Where the formulas of a strategy are drawn, in the canvas's own coordinates (canvas.ts): in a grid
+// of places between the inputs and the output. This module brings no JointJS, so the page can place
+// a strategy it opens before the editor has loaded.
+import { type Component, namesIn, type Strategy } from './strategy'
 
-/** A component with its place, and a strategy whose every component has one. */
+/** A formula with its place, and a strategy whose every formula has one. */
 export type Placed = Component & { at: [number, number] }
 export type PlacedStrategy = Omit<Strategy, 'nodes'> & { nodes: Placed[] }
 
-/** The place in column `column` and row `row`, as the position of a component's top left corner. */
-const place = (column: number, row: number): [number, number] => [232 + column * 184, 24 + row * 176]
+/** The size of a formula on the canvas. */
+export const FORMULA_SIZE = { width: 232, height: 96 }
 
-/** Whether a component at `at` would overlap a component at one of the places `taken`. */
+/** The place in column `column` and row `row`, as the position of a formula's top left corner. */
+const place = (column: number, row: number): [number, number] => [328 + column * 264, 24 + row * 144]
+
+/** Whether a formula at `at` would overlap a formula at one of the places `taken`. */
 const covered = (taken: [number, number][], [x, y]: [number, number]) =>
-  taken.some(([a, b]) => Math.abs(x - a) < 160 && Math.abs(y - b) < 160)
+  taken.some(([a, b]) => Math.abs(x - a) < FORMULA_SIZE.width + 16 && Math.abs(y - b) < FORMULA_SIZE.height + 16)
 
 /**
- * The strategy with every component placed. A component without a place goes to the column of its
- * depth, so that wires run left to right: column 0 if it reads no component, else one right of the
- * deepest it reads. There it takes the first row no component covers.
+ * The strategy with every formula placed. A formula without a place goes to the column of its depth,
+ * so that wires run left to right: column 0 if it reads no formula, else one right of the deepest it
+ * reads. There it takes the first row no formula covers.
  */
 export function positioned(strategy: Strategy): PlacedStrategy {
-  const inputs = new Map(strategy.nodes.map((component) => [component.id, component.in]))
+  const reads = new Map(strategy.nodes.map(({ id, formula }) => [id, namesIn(formula)]))
   const depths = new Map<string, number>()
   const depth = (id: string): number => {
     let found = depths.get(id)
     if (found === undefined) {
-      found = Math.max(0, ...(inputs.get(id) ?? []).map((source) => ('node' in source ? depth(source.node) + 1 : 0)))
+      // Set before the formulas it reads, so that a formula that reads itself ends the search.
+      depths.set(id, 0)
+      found = Math.max(0, ...(reads.get(id) ?? []).filter((name) => reads.has(name)).map((name) => depth(name) + 1))
       depths.set(id, found)
     }
     return found
@@ -42,10 +47,10 @@ export function positioned(strategy: Strategy): PlacedStrategy {
   return { ...strategy, nodes }
 }
 
-/** The first place for a new component that no other component covers, three to a row. */
+/** The first place for a new formula that no other formula covers, three to a row. */
 export function freePosition(strategy: Strategy): [number, number] {
   const taken = positioned(strategy).nodes.map(({ at }) => at)
-  // A component covers at most four places, so one of the first 4n + 1 is free.
+  // A formula covers at most four places, so one of the first 4n + 1 is free.
   for (let index = 0; ; index++) {
     const at = place(index % 3, Math.floor(index / 3))
     if (!covered(taken, at)) return at

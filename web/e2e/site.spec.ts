@@ -1,18 +1,9 @@
-import { join } from 'node:path'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
-const data = process.env.SMT2020_DATA
 const LEADERBOARD = 'https://raw.githubusercontent.com/code-gihan/semiconductor-fab-challenge/leaderboard/leaderboard.json'
 
-/** A folder of the SMT2020 AutoSched data. */
-const autoSched = (folder: string) => join(data ?? '', 'AutoSched', folder)
-
-const DATASETS = [
-  { folder: 'dataset 1/HVLM_Model/HVLM_Model.asd', summary: /^HVLM_Model: 106 tool groups, 1,443 tools, 2 products$/ },
-  { folder: 'dataset 2', summary: /^LVHM_Model: 106 tool groups, 1,313 tools, 10 products$/ },
-  { folder: 'dataset 3', summary: /^HVLM_E_Model: \d+ tool groups, 1,535 tools, 3 products$/ },
-  { folder: 'dataset 4', summary: /^LVHM_E_Model: 106 tool groups, 1,468 tools, 13 products$/ },
-]
+/** The fab the site carries: SMT2020 dataset 1. */
+const HVLM = /^HVLM_Model: 106 tool groups, 1,443 tools, 2 products$/
 
 /** Fails the test on any uncaught error or console error of the page. */
 function watchErrors(page: Page) {
@@ -57,101 +48,94 @@ test.describe('the site', () => {
     await expect(bars.getByRole('listitem').filter({ hasText: /^MList/ })).not.toContainText('not run')
   })
 
-  test('opens the editor on the queue-time critical ratio, which the fab waits to run', async ({ page }) => {
+  test('opens the editor on the queue-time critical ratio, which the fab runs at once', async ({ page }) => {
     const editor = page.locator('#strategy')
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'hot', 'ratio', 'late', 'qtcr', 'cr'])
-    await expect(editor.locator('.wire')).toHaveCount(14)
-    await expect(editor.getByRole('heading', { name: 'Start order' })).toBeVisible()
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'qtcr', 'cr'])
+    await expect(keys(editor)).toHaveText([
+      /priority, largest first$/,
+      /setup_hours, smallest first$/,
+      /qtcr, smallest first$/,
+      /cr, smallest first$/,
+    ])
+    await expect(formula(editor, 'cr')).toHaveText('due_hours / work_left_hours')
 
     const fab = page.locator('#fab')
     await expect(fab.getByRole('heading', { name: 'Your strategy: Queue-time critical ratio' })).toBeVisible()
-    await expect(fab.getByText('Sort by hot, then by Setup (h), then by qtcr, then by cr')).toBeVisible()
+    await expect(fab.getByText('Sort by priority largest first, then by setup_hours, then by qtcr, then by cr')).toBeVisible()
+    await expect(fab.getByText(HVLM)).toBeVisible()
     await expect(fab.getByLabel('Run length')).toBeHidden()
-    await expect(fab.getByText('No model chosen yet.')).toBeVisible()
-    await expect(fab.getByText('SMT2020 on des-engine, WebAssembly')).toBeVisible()
-    await expect(fab.getByRole('button', { name: 'Run' })).toBeDisabled()
   })
 
-  test('builds a strategy from a template with the inspector', async ({ page }) => {
+  test('writes a formula in place, with names clicked in, and sorts by it', async ({ page }) => {
     const editor = page.locator('#strategy')
     const fab = page.locator('#fab')
-    await editor.getByRole('button', { name: 'SMT2020 rules' }).click()
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order'])
+    await editor.getByLabel('Start from').selectOption('SMT2020 rules')
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order'])
     await expect(fab.getByText('No key: each tool group keeps its own SMT2020 rule.')).toBeVisible()
 
-    await editor.getByRole('button', { name: 'Divide' }).click()
-    await expect(editor.getByLabel('Part')).toHaveValue('component:c1')
-    await editor.getByLabel('A', { exact: true }).selectOption('lot:due_hours')
-    await editor.getByLabel('B', { exact: true }).selectOption('lot:work_left_hours')
-    await editor.getByLabel('Name', { exact: true }).last().fill('slack')
-    await editor.getByLabel('Part').selectOption('output')
-    await editor.getByRole('button', { name: 'Add a key' }).click()
-    await editor.getByLabel('Sort by', { exact: true }).selectOption('node:slack')
-    await editor.getByLabel('Name', { exact: true }).first().fill('Least slack')
+    await editor.getByRole('button', { name: 'Add formula' }).click()
+    const field = editor.getByLabel('Formula')
+    await field.fill('slack = due_hour - work_left_hours')
+    await field.press('Enter')
+    await expect(editor.getByRole('alert')).toHaveText('strategy: formula "slack": "due_hour" is no measure or formula')
 
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack'])
-    await expect(editor.locator('.wire')).toHaveCount(3)
-    await expect(fab.getByRole('heading', { name: 'Your strategy: Least slack' })).toBeVisible()
-    await expect(fab.getByText('Sort by slack')).toBeVisible()
+    await field.fill('slack = ')
+    await measure(editor, 'due_hours').click()
+    await page.keyboard.type(' - ')
+    await measure(editor, 'work_left_hours').click()
+    await page.keyboard.press('Enter')
+    await expect(field).toBeHidden()
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack'])
+    await expect(formula(editor, 'slack')).toHaveText('due_hours - work_left_hours')
 
-    await editor.getByLabel('Part').selectOption('component:slack')
-    await editor.getByRole('button', { name: 'Delete slack' }).click()
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order'])
-    await expect(fab.getByText('No key: each tool group keeps its own SMT2020 rule.')).toBeVisible()
+    await port(editor, 'formula:slack', 'out').dragTo(port(editor, 'output', 'key0'))
+    await expect(fab.getByText('Sort by slack', { exact: true })).toBeVisible()
+    await keys(editor).first().click()
+    await expect(fab.getByText('Sort by slack largest first')).toBeVisible()
+
+    // A tool measure is the same for every lot, so no key reads it.
+    await port(editor, 'tool', 'queue_lots').dragTo(port(editor, 'output', 'key1'))
+    await expect(keys(editor)).toHaveText([/slack, largest first$/, /then by…$/])
   })
 
-  test('wires parts on the canvas, but never into a loop', async ({ page }) => {
-    const editor = page.locator('#strategy')
-    await port(editor, 'lot', 'wafers').dragTo(port(editor, 'component:hot', 'in1'))
-    await editor.getByLabel('Part').selectOption('component:hot')
-    await expect(editor.getByLabel('B', { exact: true })).toHaveValue('lot:wafers')
-
-    // qtcr reads ratio, so ratio may not read qtcr.
-    await port(editor, 'component:qtcr', 'out').dragTo(port(editor, 'component:ratio', 'in0'))
-    await editor.getByLabel('Part').selectOption('component:ratio')
-    await expect(editor.getByLabel('A', { exact: true })).toHaveValue('lot:queue_time_left_hours')
-    await expect(editor.locator('.wire')).toHaveCount(15)
-  })
-
-  test('wires a dot that another wire passes over', async ({ page }) => {
-    const editor = page.locator('#strategy')
-    await editor.getByRole('button', { name: 'Hot lots first, then first come', exact: true }).click()
-    // The new component lands on the wire from hot to the start order.
-    await editor.getByRole('button', { name: 'Subtract', exact: true }).click()
-    await port(editor, 'component:c2', 'out').dragTo(port(editor, 'output', 'key1'))
-    await expect(page.locator('#fab').getByText('Sort by hot, then by c2')).toBeVisible()
-  })
-
-  test('weighs lots by the apparent tardiness cost, largest first', async ({ page }) => {
+  test('changes the strategy by shortcuts on the canvas', async ({ page }) => {
     const editor = page.locator('#strategy')
     const fab = page.locator('#fab')
-    const keys = editor.locator('[model-id="output"] .port-label')
-    await editor.getByRole('button', { name: 'Apparent tardiness cost' }).click()
-    await expect(parts(editor)).toHaveText([
-      'Waiting lot', 'Free tool', 'Start order', 'slack', 'ahead', 'scaled', 'urgency', 'weight', 'atc',
-    ])
-    await expect(keys).toHaveText(['Sort by', 'then by largest', 'then by'])
-    await expect(fab.getByText('Sort by Setup (h), then by largest atc')).toBeVisible()
+    await editor.getByLabel('Start from').selectOption('Apparent tardiness cost')
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack', 'atc'])
 
-    await editor.getByLabel('then by, order').selectOption('Smallest first')
-    await expect(keys).toHaveText(['Sort by', 'then by', 'then by'])
-    await expect(fab.getByText('Sort by Setup (h), then by atc')).toBeVisible()
-  })
+    // atc reads slack, so slack stays.
+    await editor.locator('[model-id="formula:slack"] .title').click()
+    await page.keyboard.press('Delete')
+    await expect(editor.getByRole('alert')).toHaveText('atc reads slack: change it first.')
 
-  test('reads the free tool in a component, never as a key', async ({ page }) => {
-    const editor = page.locator('#strategy')
-    await editor.getByRole('button', { name: 'SMT2020 rules' }).click()
-    await editor.getByRole('button', { name: 'If', exact: true }).click()
-    await port(editor, 'tool', 'queue_lots').dragTo(port(editor, 'component:c1', 'in0'))
-    await port(editor, 'tool', 'setup_run').dragTo(port(editor, 'output', 'key0'))
-    await expect(editor.locator('.wire')).toHaveCount(1)
-    await expect(editor.getByLabel('A', { exact: true })).toHaveValue('tool:queue_lots')
+    await page.keyboard.press('Control+C')
+    await page.keyboard.press('Control+V')
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack', 'atc', 'slack2'])
+    await expect(formula(editor, 'slack2')).toHaveText('due_hours - work_left_hours')
 
-    await editor.getByLabel('Part').selectOption('output')
-    await editor.getByRole('button', { name: 'Add a key' }).click()
-    const key = editor.getByLabel('Sort by', { exact: true })
-    await expect(key.locator('option[value^="lot:"]')).toHaveCount(12)
-    await expect(key.locator('option[value^="tool:"]')).toHaveCount(0)
+    await page.keyboard.press('Enter')
+    await editor.getByLabel('Formula').fill('late = max(-slack, 0)')
+    await page.keyboard.press('Enter')
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack', 'atc', 'late'])
+    await expect(formula(editor, 'late')).toHaveText('max(-slack, 0)')
+
+    await page.keyboard.press('Delete')
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack', 'atc'])
+    await page.keyboard.press('Control+Z')
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack', 'atc', 'late'])
+    await page.keyboard.press('Control+Z')
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack', 'atc', 'slack2'])
+    await page.keyboard.press('Control+Y')
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack', 'atc', 'late'])
+
+    // A formula renamed is renamed where it is read and sorted by.
+    await formula(editor, 'atc').dblclick()
+    await editor.getByLabel('Formula').fill('weight = priority / process_hours * exp(max(slack, 0) / -72)')
+    await page.keyboard.press('Enter')
+    await expect(fab.getByText('Sort by setup_hours, then by weight largest first')).toBeVisible()
+    await editor.getByRole('button', { name: 'Undo' }).click()
+    await expect(fab.getByText('Sort by setup_hours, then by atc largest first')).toBeVisible()
   })
 
   test('opens a strategy written as JSON once the engine takes it', async ({ page }) => {
@@ -162,50 +146,48 @@ test.describe('the site', () => {
     await expect(json).toHaveValue(/"name": "Queue-time critical ratio"/)
     await expect(open).toBeDisabled()
 
-    const busy = {
-      id: 'busy',
-      op: 'if',
-      compare: 'greater',
-      in: [{ tool: 'queue_lots' }, { value: 20 }, { lot: 'setup_hours' }, { value: 0 }],
-    }
-    await json.fill(JSON.stringify({ name: 'Tool aware', nodes: [busy], keys: [{ node: 'busy' }, { tool: 'setup_run' }] }))
+    const busy = { id: 'busy', formula: 'if(queue_lots > 20, setup_hours, 0)' }
+    await json.fill(JSON.stringify({ name: 'Tool aware', nodes: [busy], keys: [{ by: 'busy' }, { by: 'setup_run' }] }))
     await open.click()
-    await expect(editor.getByRole('alert')).toHaveText('strategy: key 2 reads the free tool: a key must vary from lot to lot')
-    await expect(parts(editor)).toHaveCount(8)
+    await expect(editor.getByRole('alert')).toHaveText('strategy: key 2 reads the free tool, which is the same for every lot')
+    await expect(titles(editor)).toHaveCount(5)
 
-    const keys = [{ node: 'busy' }, { lot: 'age_hours', largest_first: true }]
+    const keys = [{ by: 'busy' }, { by: 'age_hours', largest_first: true }]
     await json.fill(JSON.stringify({ name: 'Tool aware', nodes: [busy], keys }))
     await open.click()
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'busy'])
+    await expect(titles(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'busy'])
     await expect(editor.getByRole('alert')).toBeHidden()
-    await expect(page.locator('#fab').getByText('Sort by busy, then by largest Age (h)')).toBeVisible()
+    await expect(page.locator('#fab').getByText('Sort by busy, then by age_hours largest first')).toBeVisible()
   })
 
-  test('makes room for parts added below or dragged right', async ({ page }) => {
+  test('makes room for formulas added below or dragged right', async ({ page }) => {
     const editor = page.locator('#strategy')
     const paper = editor.locator('.joint-paper')
     const before = await box(paper)
-    for (let added = 0; added < 9; added++) await editor.getByRole('button', { name: 'Abs', exact: true }).click()
+    for (let added = 0; added < 9; added++) {
+      await editor.getByRole('button', { name: 'Add formula' }).click()
+      await editor.getByLabel('Formula').fill('priority')
+      await page.keyboard.press('Enter')
+    }
     const grown = await box(paper)
-    const last = await box(editor.locator('[model-id="component:c9"]'))
+    const last = await box(editor.locator('[model-id="formula:f9"]'))
     expect(grown.height).toBeGreaterThan(before.height)
     expect(last.y + last.height).toBeLessThanOrEqual(grown.y + grown.height)
 
-    const cr = editor.locator('[model-id="component:cr"]')
-    const title = await box(cr.locator('.title'))
+    const title = await box(editor.locator('[model-id="formula:cr"] .title'))
     await page.mouse.move(title.x + 4, title.y + 4)
     await page.mouse.down()
     await page.mouse.move(title.x + 404, title.y + 4, { steps: 8 })
     await page.mouse.up()
-    const moved = await box(cr)
+    const moved = await box(editor.locator('[model-id="formula:cr"]'))
     expect(moved.x + moved.width).toBeLessThan((await box(editor.locator('[model-id="output"]'))).x)
   })
 
   test('submits the strategy in the editor and opens ranked ones', async ({ page }) => {
     const ranked = {
       name: 'Hot lots first, then first come',
-      nodes: [{ id: 'hot', op: 'multiply', in: [{ lot: 'priority' }, { value: -1 }], at: [232, 24] }],
-      keys: [{ node: 'hot' }],
+      nodes: [{ id: 'hot', formula: 'priority', at: [328, 24] }],
+      keys: [{ by: 'hot', largest_first: true }],
     }
     const entry = (name: string, author: string, violated: number, cycleTime: number) => ({
       name,
@@ -248,7 +230,7 @@ test.describe('the site', () => {
     const row = rows.filter({ hasText: 'someone' })
     await expect(row.getByRole('cell')).toHaveText([ranked.name, 'someone', '6.85%', '41.4 days', '76.5%', 'Open in the editor'])
     await row.getByRole('button', { name: 'Open in the editor' }).click()
-    await expect(parts(page.locator('#strategy'))).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'hot'])
+    await expect(titles(page.locator('#strategy'))).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'hot'])
     await expect(page.locator('#fab').getByRole('heading', { name: `Your strategy: ${ranked.name}` })).toBeVisible()
   })
 
@@ -257,11 +239,20 @@ test.describe('the site', () => {
   })
 })
 
-/** The titles of the parts on the strategy canvas: the two inputs, the output and the components. */
-const parts = (editor: Locator) => editor.locator('.joint-element .title')
+/** The titles on the strategy canvas: the two inputs, the start order and the formulas. */
+const titles = (editor: Locator) => editor.locator('.joint-element .title')
 
-/** A port of a part on the strategy canvas. */
-const port = (editor: Locator, part: string, name: string) => editor.locator(`[model-id="${part}"] [port="${name}"]`)
+/** The keys of the start order, each ending in its words. */
+const keys = (editor: Locator) => editor.locator('[model-id="output"] .port-label')
+
+/** The formula of formula `id` on the canvas. */
+const formula = (editor: Locator, id: string) => editor.locator(`[model-id="formula:${id}"] .formula`)
+
+/** The name of a lot measure on the canvas. */
+const measure = (editor: Locator, name: string) => editor.locator(`[model-id="lot"] .joint-port:has([port="${name}"]) .port-label`)
+
+/** A port on the strategy canvas. */
+const port = (editor: Locator, cell: string, name: string) => editor.locator(`[model-id="${cell}"] [port="${name}"]`)
 
 /** Where `element` is on the page; it must be shown. */
 async function box(element: Locator) {
@@ -270,8 +261,7 @@ async function box(element: Locator) {
   return found
 }
 
-test.describe('the fab on the SMT2020 data', () => {
-  test.skip(!data, 'needs the SMT2020 data (SMT2020_DATA)')
+test.describe('the fab', () => {
   // The figures are read as soon as a run ends: without motion they show their values, not a count.
   test.use({ reducedMotion: 'reduce' })
 
@@ -284,30 +274,31 @@ test.describe('the fab on the SMT2020 data', () => {
 
   test.afterEach(() => expect(errors).toEqual([]))
 
-  test('runs the chosen strategy week by week, the same on every run', async ({ page }) => {
+  test('runs the strategy again with every change, week by week, the same on every run', async ({ page }) => {
     const fab = page.locator('#fab')
-    await fab.locator('input[type=file]').setInputFiles(autoSched(DATASETS[0].folder))
-    await expect(fab.getByText(DATASETS[0].summary)).toBeVisible()
-
-    await fab.getByText('Advanced settings').click()
-    await fab.getByLabel('Run length').selectOption('4')
-
-    const run = fab.getByRole('button', { name: /^Run$|^Week \d+ of 4$/ })
-    const headline = fab.getByText('of critical queue times violated').locator('..').locator('strong')
     const status = fab.getByRole('status')
-    const outcomes = []
-    for (let i = 0; i < 2; i++) {
-      await run.click()
+    const headline = fab.getByText('of critical queue times violated').locator('..').locator('strong')
+    await expect(fab.getByText(HVLM)).toBeVisible()
+
+    /** Waits for the run a change starts and gives what it ends with. */
+    const ran = async (change: () => Promise<unknown>) => {
+      await change()
       await expect(status).toHaveText('Running 4 weeks…')
-      await expect(run).toHaveText(/^Week [1-3] of 4$/)
-      await expect(run).toHaveText('Run', { timeout: 60_000 })
-      outcomes.push({ headline: await headline.textContent(), status: await status.textContent() })
+      await expect(status).toHaveText(/DEVS transitions/, { timeout: 60_000 })
+      return { headline: await headline.textContent(), status: await status.textContent() }
     }
 
-    expect(outcomes[0].headline).toMatch(/^\d+(\.\d)?%$/)
-    expect(outcomes[1].headline).toBe(outcomes[0].headline)
+    await fab.getByText('Advanced settings').click()
+    const first = await ran(() => fab.getByLabel('Run length').selectOption('4'))
+    const start = page.locator('#strategy').getByLabel('Start from')
+    await ran(() => start.selectOption('SMT2020 rules'))
+    await expect(fab.getByRole('heading', { name: 'Your strategy: SMT2020 rules' })).toBeVisible()
+    const again = await ran(() => start.selectOption('Queue-time critical ratio'))
+
+    expect(first.headline).toMatch(/^\d+(\.\d)?%$/)
+    expect(again.headline).toBe(first.headline)
     const memory = (status: string | null) => status?.match(/(\d+) MB of WebAssembly memory/)?.[1]
-    expect(memory(outcomes[1].status)).toBe(memory(outcomes[0].status))
+    expect(memory(again.status)).toBe(memory(first.status))
 
     for (const figure of ['Lots released', 'Lots completed', 'Mean WIP', 'Mean cycle time', 'Flow factor', 'On-time delivery']) {
       await expect(fab.getByText(figure, { exact: true }).locator('..').locator('dd')).not.toHaveText('–')
@@ -319,36 +310,4 @@ test.describe('the fab on the SMT2020 data', () => {
     await fab.getByText('Every week').click()
     await expect(page.getByRole('table').filter({ hasText: 'Lots in the fab' }).locator('tbody tr')).toHaveCount(4)
   })
-
-  test('refuses a folder with no model or several, keeping the model it has', async ({ page }) => {
-    const fab = page.locator('#fab')
-    const picker = fab.locator('input[type=file]')
-    await picker.setInputFiles(autoSched(DATASETS[0].folder))
-    await expect(fab.getByText(DATASETS[0].summary)).toBeVisible()
-
-    await picker.setInputFiles(join(data ?? '', 'General Data'))
-    await expect(fab.getByRole('alert')).toHaveText(/holds no AutoSched model/)
-    await picker.setInputFiles(join(data ?? '', 'AutoSched'))
-    await expect(fab.getByRole('alert')).toHaveText('This folder holds 4 AutoSched models: choose one of them.')
-    await expect(fab.getByText(DATASETS[0].summary)).toBeVisible()
-    await expect(fab.getByRole('button', { name: 'Run' })).toBeEnabled()
-  })
-
-  for (const { folder, summary } of DATASETS) {
-    test(`loads and runs ${folder} by its own rules`, async ({ page }) => {
-      await page.locator('#strategy').getByRole('button', { name: 'SMT2020 rules' }).click()
-      const fab = page.locator('#fab')
-      await fab.locator('input[type=file]').setInputFiles(autoSched(folder))
-      await expect(fab.getByText(summary)).toBeVisible({ timeout: 60_000 })
-      await fab.getByText('Advanced settings').click()
-      await fab.getByLabel('Run length').selectOption('4')
-      const run = fab.getByRole('button', { name: /^Run$|^Week \d+ of 4$/ })
-      await run.click()
-      await expect(run).toHaveText('Run', { timeout: 90_000 })
-      await expect(fab.getByText('of critical queue times violated').locator('..').locator('strong')).toHaveText(
-        /^\d+(\.\d)?%$/,
-      )
-      console.log(`${folder}: ${await fab.getByRole('status').textContent()}`)
-    })
-  }
 })

@@ -24,8 +24,8 @@ export function StrategyJson({ strategy, onChange }: Props) {
   const typed = draft?.over === strategy ? draft : undefined
   const text = typed?.text ?? JSON.stringify(strategy, null, 2)
 
-  const open = async () => {
-    const problem = await refusal(text).catch((error: unknown) => `The engine could not check it: ${String(error)}`)
+  const open = () => {
+    const problem = refusal(text)
     if (problem) {
       setDraft({ over: strategy, text, problem })
       return

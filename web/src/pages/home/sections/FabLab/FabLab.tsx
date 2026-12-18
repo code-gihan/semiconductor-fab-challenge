@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FormEvent, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CountUp } from '../../../../components/CountUp'
 import { millions, oneDecimal, percent, twoDecimals, whole } from '../../../../components/lab/format'
 import lab from '../../../../components/lab/lab.module.css'
@@ -8,7 +8,7 @@ import { useAnimeScope } from '../../../../effects/useAnimeScope'
 import type { FabResult, FabWeek } from '../../../../engine/fabMessages'
 import { useFabWorker } from '../../../../engine/useFabWorker'
 import { orderInWords } from '../../../../strategy/parts'
-import type { Strategy } from '../../../../strategy/strategy'
+import { ruleOf, type Strategy } from '../../../../strategy/strategy'
 import styles from './FabLab.module.css'
 import { WipChart } from './WipChart'
 
@@ -28,15 +28,14 @@ function bottlenecks({ toolGroups }: FabResult) {
 
 /**
  * The SMT2020 fab, built on des-engine as DEVS models and compiled to WebAssembly, runs the
- * visitor's strategy on a model folder they choose. Each week appears as it is simulated; the
- * reports follow the run.
+ * visitor's strategy on dataset 1, which the engine carries, and runs it again whenever the rule
+ * or the settings change. Each week appears as it is simulated; the reports follow the run.
  */
 export function FabLab({ strategy }: { strategy: Strategy }) {
-  const { ready, dataset, loading, running, weeks, result, error, load, run } = useFabWorker()
+  const { dataset, running, weeks, result, error, run } = useFabWorker()
   const [weekCount, setWeekCount] = useState(13)
   const [seed, setSeed] = useState(1)
 
-  const busy = loading || running !== undefined
   const last = weeks.at(-1)
   const fab = result?.fab
 
@@ -45,19 +44,15 @@ export function FabLab({ strategy }: { strategy: Strategy }) {
     riseIn(root, ['h2', '[data-intro]', '[data-panel]'])
   })
 
-  const choose = (event: ChangeEvent<HTMLInputElement>) => {
-    load(Array.from(event.currentTarget.files ?? []))
-    // Choosing the same folder again reads it again.
-    event.currentTarget.value = ''
-  }
+  // Moving a formula or naming the strategy changes no lot's place: the fab runs again only for a new rule.
+  const ready = dataset !== undefined
+  const rule = ruleOf(strategy)
+  useEffect(() => {
+    if (ready) run({ weeks: weekCount, seed, strategy: rule })
+  }, [ready, rule, weekCount, seed, run])
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    run({ weeks: weekCount, seed, strategy: JSON.stringify(strategy) })
-  }
-
-  // Said once as a run starts and once as it ends: the weeks in between are on the button.
-  const status = !ready
+  // Said once as a run starts and once as it ends: the weeks in between are on the chart.
+  const status = !dataset
     ? 'Loading the engine…'
     : running
       ? `Running ${running.weeks} weeks…`
@@ -72,11 +67,11 @@ export function FabLab({ strategy }: { strategy: Strategy }) {
         <h2 id="fab-title">Run the fab</h2>
         <p className={lab.intro} data-intro>
           The SMT2020 fab, its tools, lots and routes as DEVS models on des-engine, runs here in
-          WebAssembly. Run your strategy on a model folder from the SMT2020 data and see what it does
-          to the queue times.
+          WebAssembly. It runs your strategy on dataset 1, the fab the ranking scores, again with every
+          change, so you see at once what the change does to the queue times.
         </p>
 
-        <form className={lab.panel} onSubmit={submit} data-panel>
+        <div className={lab.panel} data-panel>
           <div className={styles.strategy}>
             <h3>Your strategy: {strategy.name || 'Unnamed'}</h3>
             <p className={styles.order}>{orderInWords(strategy)}</p>
@@ -144,26 +139,12 @@ export function FabLab({ strategy }: { strategy: Strategy }) {
           </div>
 
           <div className={lab.controls}>
-            <div className={styles.model}>
-              <label className={`button button-light ${styles.choose}`}>
-                {dataset ? 'Choose another model' : 'Choose a model folder'}
-                <input
-                  className={styles.picker}
-                  type="file"
-                  webkitdirectory=""
-                  disabled={busy}
-                  onChange={choose}
-                />
-              </label>
-              <p className={styles.dataset}>
-                {loading
-                  ? 'Reading the model…'
-                  : dataset
-                    ? `${dataset.name}: ${whole(dataset.toolGroups)} tool groups, ${whole(dataset.tools)} tools, ` +
-                      `${dataset.products.length} products`
-                    : 'No model chosen yet.'}
-              </p>
-            </div>
+            <p className={styles.dataset}>
+              {dataset
+                ? `${dataset.name}: ${whole(dataset.toolGroups)} tool groups, ${whole(dataset.tools)} tools, ` +
+                  `${dataset.products.length} products`
+                : 'Loading the fab…'}
+            </p>
             <details className={styles.advanced}>
               <summary>Advanced settings</summary>
               <label className={lab.control}>
@@ -187,22 +168,18 @@ export function FabLab({ strategy }: { strategy: Strategy }) {
                 />
               </label>
             </details>
-            <button type="submit" className={`button button-accent ${lab.run}`} disabled={!ready || !dataset || busy}>
-              {running ? `Week ${weeks.length} of ${running.weeks}` : 'Run'}
-            </button>
             <p className={lab.version} role="status">
               {status}
             </p>
           </div>
-        </form>
+        </div>
 
         <p className={lab.hint} data-intro>
-          Download the{' '}
+          The fab is dataset 1 of the{' '}
           <a className="link" href={site.smt2020Data}>
-            SMT2020 data
-          </a>{' '}
-          and choose a model folder, such as dataset 1/HVLM_Model/HVLM_Model.asd. It is read on your
-          device and never uploaded.
+            SMT2020 testbed
+          </a>
+          , high volume and low mix. It runs on your device.
         </p>
         {error && (
           <p className={lab.error} role="alert">

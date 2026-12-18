@@ -1,5 +1,5 @@
-import { useState } from 'react'
 import { anchors } from '../../content/site'
+import { useHistory } from '../../strategy/history'
 import { positioned } from '../../strategy/layout'
 import type { Strategy } from '../../strategy/strategy'
 import { FIRST_STRATEGY } from '../../strategy/templates'
@@ -17,7 +17,7 @@ import { StrategyLab } from './sections/StrategyLab/StrategyLab'
  * The strategy is built in one section, run in the next and submitted in the ranking.
  */
 export function HomePage() {
-  const [strategy, setStrategy] = useState<Strategy>(FIRST_STRATEGY)
+  const { value: strategy, set: setStrategy, ...history } = useHistory<Strategy>(FIRST_STRATEGY)
 
   const open = (ranked: Strategy) => {
     setStrategy(positioned(ranked))
@@ -30,7 +30,7 @@ export function HomePage() {
       <main>
         <Decisions />
         <Stages />
-        <StrategyLab strategy={strategy} onChange={setStrategy} />
+        <StrategyLab strategy={strategy} onChange={setStrategy} history={history} />
         <FabLab strategy={strategy} />
         <Ranking strategy={strategy} onOpen={open} />
         <EngineLab />

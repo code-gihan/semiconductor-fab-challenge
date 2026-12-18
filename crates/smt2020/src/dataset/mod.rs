@@ -22,6 +22,18 @@ use des_engine::SimTime;
 use crate::error::{Error, Result};
 pub use tables::Tables;
 
+/// The files of dataset 1's AutoSched model that [`Dataset::hvlm`] reads, as
+/// published, in `data/HVLM_Model.asd`.
+macro_rules! hvlm_files {
+    ($($file:literal),+) => {
+        [$(($file, include_bytes!(concat!("../../data/HVLM_Model.asd/", $file)).as_slice())),+]
+    };
+}
+const HVLM_FILES: [(&str, &[u8]); 13] = hvlm_files!(
+    "options.def", "tool.txt", "part.txt", "order.txt", "WIP.txt", "setup.txt", "setupgrp.txt",
+    "fromto.txt", "downcal.txt", "pmcal.txt", "attach.txt", "route_3.txt", "route_4.txt"
+);
+
 /// The static model data of one SMT2020 dataset. Cloning shares the data.
 #[derive(Clone)]
 pub struct Dataset(Arc<Data>);
@@ -67,6 +79,15 @@ impl Dataset {
             read(file)?.ok_or_else(|| Error::new(format!("{file}: file not provided")))
         })?;
         Dataset::from_tables(name, tables)
+    }
+
+    /// SMT2020 dataset 1 (`HVLM_Model`, high volume and low mix), which this
+    /// crate carries: the fab the site runs and the ranking scores, built from
+    /// the same bytes in both.
+    pub fn hvlm() -> Result<Dataset> {
+        Dataset::from_reader("HVLM_Model", |file| {
+            Ok(HVLM_FILES.iter().find(|(name, _)| *name == file).map(|(_, bytes)| bytes.to_vec()))
+        })
     }
 
     /// Builds a dataset from input tables, such as those [`Tables::load`]

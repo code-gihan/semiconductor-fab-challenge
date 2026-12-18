@@ -1,119 +1,120 @@
 // The strategy drawn with JointJS: the waiting lot and the free tool on the left, the start order on
-// the right and the components between, wired output to input. The drawing grows with its
-// components. The canvas only shows a strategy; every change made on it goes back as an edit, and
-// the strategy that results is shown again.
+// the right and the formulas between. A wire runs from every name a formula reads, drawn from the
+// formula itself; a wire into the start order is drawn by hand and makes a key. The canvas only
+// shows a strategy: every change made on it goes back as an edit, and the result is shown again.
 import { dia, linkTools, shapes } from '@joint/core'
-import { type Placed, type PlacedStrategy, positioned } from './layout'
-import { COMPARISONS, LOT_MEASURES, OPERATIONS, ORDER, TOOL_MEASURES } from './parts'
-import {
-  type Component,
-  connect,
-  disconnect,
-  isKeySource,
-  type LotMeasure,
-  MAX_KEYS,
-  moveComponent,
-  reads,
-  type Source,
-  type Strategy,
-  type Target,
-  type ToolMeasure,
-} from './strategy'
-
-/** What the inspector shows: one of the inputs, the output or one component. */
-export type Selection = { kind: 'lot' } | { kind: 'tool' } | { kind: 'output' } | { kind: 'component'; id: string }
+import { FORMULA_SIZE, type Placed, positioned } from './layout'
+import { LOT_MEASURES, ORDER, TOOL_MEASURES } from './parts'
+import { flipKey, MAX_KEYS, moveComponent, namesIn, removeKey, setKey, type Strategy } from './strategy'
 
 export interface CanvasEvents {
   edit: (change: (strategy: Strategy) => Strategy) => void
-  select: (selection: Selection) => void
+  /** A formula was chosen, or nothing. */
+  select: (id: string | undefined) => void
+  /** A formula is to be written: one of the strategy's, or a new one at `at`. */
+  open: (formula: Placed | { at: [number, number] }) => void
+  /**
+   * The name of a measure or a formula was pointed at. Returns whether it was taken, as by a formula
+   * being written; then the canvas does nothing else with the pointer.
+   */
+  pick: (name: string) => boolean
 }
 
-const HEADER = 44
-const ROW = 26
+const HEADER = 40
+const ROW = 24
 const MARGIN = 16
 
 const rowY = (row: number) => HEADER + ROW / 2 + row * ROW
 const height = (rows: number) => HEADER + rows * ROW + 8
 
-/** The inputs, the waiting lot above the free tool. */
-const INPUT = { x: MARGIN, width: 168 }
-const LOT_Y = MARGIN
-const TOOL_Y = LOT_Y + height(Object.keys(LOT_MEASURES).length) + MARGIN
-const COMPONENT_WIDTH = 148
-const OUTPUT_WIDTH = 152
-/** Between the rightmost component and the output. */
-const OUTPUT_GAP = 44
+const LOT = Object.keys(LOT_MEASURES)
+const TOOL = Object.keys(TOOL_MEASURES)
 
-/** The drawing's least size in its own coordinates; it grows with its components. */
-const LEAST = { width: 960, height: TOOL_Y + height(Object.keys(TOOL_MEASURES).length) + MARGIN }
-/** Room below the lowest component, to drag components further down. */
+/** The inputs, the waiting lot above the free tool. */
+const INPUT = { x: MARGIN, width: 216 }
+const LOT_Y = MARGIN
+const TOOL_Y = LOT_Y + height(LOT.length) + MARGIN
+const OUTPUT_WIDTH = 232
+/** Between the rightmost formula and the output. */
+const OUTPUT_GAP = 48
+
+/** The drawing's least size in its own coordinates; it grows with its formulas. */
+const LEAST = { width: 1024, height: TOOL_Y + height(TOOL.length) + MARGIN }
+/** Room below the lowest formula, to drag formulas further down. */
 const ROOM_BELOW = 144
 /** Below this scale the drawing keeps its size and its container scrolls. */
 const MIN_SCALE = 0.75
 
-/** Where the output goes, right of every component, and the size of the drawing. */
-function layout(components: Placed[]) {
-  const boxes = components.map(({ at: [x, y], op }) => ({
-    right: x + COMPONENT_WIDTH,
-    bottom: y + height(OPERATIONS[op].inputs.length),
-  }))
-  const outputX = Math.max(LEAST.width - MARGIN - OUTPUT_WIDTH, ...boxes.map(({ right }) => right + OUTPUT_GAP))
+/** Where the output goes, right of every formula, and the size of the drawing. */
+function layout(formulas: Placed[]) {
+  const outputX = Math.max(
+    LEAST.width - MARGIN - OUTPUT_WIDTH,
+    ...formulas.map(({ at: [x] }) => x + FORMULA_SIZE.width + OUTPUT_GAP),
+  )
   return {
     outputX,
     size: {
       width: outputX + OUTPUT_WIDTH + MARGIN,
-      height: Math.max(LEAST.height, ...boxes.map(({ bottom }) => bottom + ROOM_BELOW)),
+      height: Math.max(LEAST.height, ...formulas.map(({ at: [, y] }) => y + FORMULA_SIZE.height + ROOM_BELOW)),
     },
   }
 }
 
-/** A selection as text: 'lot', 'tool', 'output' or 'component:<id>'. The canvas names its cells so. */
-export const selectionKey = (selection: Selection) =>
-  selection.kind === 'component' ? `component:${selection.id}` : selection.kind
-
-export function selectionOf(key: dia.Cell.ID): Selection {
-  const text = String(key)
-  return text === 'lot' || text === 'tool' || text === 'output'
-    ? { kind: text }
-    : { kind: 'component', id: text.slice('component:'.length) }
-}
+// The canvas names its cells 'lot', 'tool', 'output' and 'formula:<id>'.
+const FORMULA = 'formula:'
+const formulaCell = (id: string) => `${FORMULA}${id}`
+const formulaOf = (cell: dia.Cell.ID) => (String(cell).startsWith(FORMULA) ? String(cell).slice(FORMULA.length) : undefined)
 
 // Wires run beneath the parts, so that a wire passing a part never covers one of its dots.
 const PART_LAYER = 1
 const WIRE_LAYER = 0
 
-const node = (type: string) =>
+const node = (type: string, texts: string[]) =>
   dia.Element.define(
     `strategy.${type}`,
     {
       z: PART_LAYER,
       attrs: {
         body: { width: 'calc(w)', height: 'calc(h)' },
-        title: { x: 12, y: 16, textVerticalAnchor: 'middle' },
-        subtitle: { x: 12, y: 32, textVerticalAnchor: 'middle' },
+        title: { x: 12, y: HEADER / 2, textVerticalAnchor: 'middle' },
+        // The formula as many lines as the part holds, cut short with an ellipsis.
+        formula: {
+          x: 12,
+          y: HEADER - 4,
+          textVerticalAnchor: 'top',
+          textWrap: { width: 'calc(w-24)', height: 'calc(h-44)', ellipsis: true },
+        },
       },
     },
     {
       markup: [
         { tagName: 'rect', selector: 'body', className: 'body' },
-        { tagName: 'text', selector: 'title', className: 'title' },
-        { tagName: 'text', selector: 'subtitle', className: 'subtitle' },
+        ...texts.map((selector) => ({ tagName: 'text', selector, className: selector })),
       ],
     },
   )
 
-const Node = { input: node('Input'), output: node('Output'), component: node('Component') }
+const Node = {
+  input: node('Input', ['title']),
+  output: node('Output', ['title']),
+  formula: node('Formula', ['title', 'formula']),
+}
 
-const Wire = dia.Link.define(
-  'strategy.Wire',
-  { z: WIRE_LAYER, attrs: { wrapper: { connection: true }, line: { connection: true } } },
-  {
-    markup: [
-      { tagName: 'path', selector: 'wrapper', className: 'wire-wrapper' },
-      { tagName: 'path', selector: 'line', className: 'wire' },
-    ],
-  },
-)
+const wire = (type: string) =>
+  dia.Link.define(
+    `strategy.${type}`,
+    { z: WIRE_LAYER, attrs: { wrapper: { connection: true }, line: { connection: true } } },
+    {
+      markup: [
+        { tagName: 'path', selector: 'wrapper', className: 'wire-wrapper' },
+        { tagName: 'path', selector: 'line', className: 'wire' },
+      ],
+    },
+  )
+
+/** A wire into the start order, which makes a key; a wire into a formula only shows what it reads. */
+const KeyWire = wire('KeyWire')
+const ReadWire = wire('ReadWire')
 
 const portGroup = (magnet: true | 'passive', label: { name: string; args: { x: number } }) => ({
   position: { name: 'absolute' },
@@ -122,141 +123,114 @@ const portGroup = (magnet: true | 'passive', label: { name: string; args: { x: n
   label: { markup: [{ tagName: 'text', selector: 'label', className: 'port-label' }], position: label },
 })
 
-// Inputs on the left edge, labelled inside; outputs on the right edge, labelled inside.
+// Outputs on the right edge, labelled inside; the start order's keys on its left edge, labelled inside.
 const PORT_GROUPS = {
   in: portGroup('passive', { name: 'right', args: { x: 14 } }),
   out: portGroup(true, { name: 'left', args: { x: -14 } }),
 }
 
-const port = (group: 'in' | 'out', id: string, label: string, x: number, y: number) => ({
+const port = (group: 'in' | 'out', id: string, x: number, y: number, label: string, title?: string) => ({
   id,
   group,
   position: { args: { x, y } },
-  attrs: { label: { text: label } },
+  attrs: { label: { text: label, title } },
 })
 
-/** A component's title: its operation, with the comparison an `if` makes. */
-export const operationTitle = (component: Component) =>
-  component.op === 'if' ? `If A ${COMPARISONS[component.compare ?? 'less']} B` : OPERATIONS[component.op].title
-
-/** An input's label on the canvas: its name, and the number it takes while nothing is wired to it. */
-function inputLabel(component: Component, index: number) {
-  const name = OPERATIONS[component.op].inputs[index].name
-  const source = component.in[index]
-  return 'value' in source ? `${name} = ${source.value}` : name
+/** Where a wire from name `name` starts: a measure of an input or a formula's result. */
+function sourceOf(name: string, formulas: Set<string>) {
+  if (name in LOT_MEASURES) return { id: 'lot', port: name }
+  if (name in TOOL_MEASURES) return { id: 'tool', port: name }
+  return formulas.has(name) ? { id: formulaCell(name), port: 'out' } : undefined
 }
 
-function cells(strategy: PlacedStrategy, selection: Selection, outputX: number): dia.Cell[] {
-  const selected = selectionKey(selection)
-  const head = (id: string, title: string, subtitle: string) => ({
-    root: { 'data-selected': id === selected },
-    title: { text: title },
-    subtitle: { text: subtitle },
-  })
+function cells(strategy: Strategy, selected: string | undefined) {
+  const placed = positioned(strategy)
+  const { outputX, size } = layout(placed.nodes)
+  const ids = new Set(strategy.nodes.map(({ id }) => id))
 
-  const input = (id: 'lot' | 'tool', y: number, title: string, measures: Record<string, { label: string }>) =>
+  const input = (id: 'lot' | 'tool', y: number, title: string, measures: Record<string, string>) =>
     new Node.input({
       id,
       position: { x: INPUT.x, y },
       size: { width: INPUT.width, height: height(Object.keys(measures).length) },
-      attrs: head(id, title, 'Input'),
+      attrs: { title: { text: title } },
       ports: {
         groups: PORT_GROUPS,
-        items: Object.entries(measures).map(([measure, { label }], row) => port('out', measure, label, INPUT.width, rowY(row))),
+        items: Object.entries(measures).map(([name, meaning], row) => port('out', name, INPUT.width, rowY(row), name, meaning)),
       },
     })
 
-  const keyPorts = Math.min(strategy.keys.length + 1, MAX_KEYS)
+  const keyRows = Math.min(strategy.keys.length + 1, MAX_KEYS)
   const output = new Node.output({
     id: 'output',
     position: { x: outputX, y: MARGIN },
-    size: { width: OUTPUT_WIDTH, height: height(keyPorts) },
-    attrs: head('output', 'Start order', 'Output'),
+    size: { width: OUTPUT_WIDTH, height: height(keyRows) },
+    attrs: { title: { text: 'Start order' } },
     ports: {
       groups: PORT_GROUPS,
-      items: Array.from({ length: keyPorts }, (_, key) =>
-        port('in', `key${key}`, ORDER.key(key, strategy.keys[key]?.largest_first), 0, rowY(key)),
-      ),
+      items: Array.from({ length: keyRows }, (_, index) => {
+        const key = strategy.keys[index]
+        return key
+          ? port('in', `key${index}`, 0, rowY(index), `${key.by}, ${ORDER.direction(key.largest_first)}`, 'Click to turn the order')
+          : port('in', `key${index}`, 0, rowY(index), `${ORDER.key(index)}…`, 'Drag a name here to sort by it')
+      }),
     },
   })
 
-  const components = strategy.nodes.map((component) => {
-    const id = selectionKey({ kind: 'component', id: component.id })
-    const [x, y] = component.at
-    const inputs = OPERATIONS[component.op].inputs
-    return new Node.component({
-      id,
-      position: { x, y },
-      size: { width: COMPONENT_WIDTH, height: height(inputs.length) },
-      attrs: head(id, component.id, operationTitle(component)),
-      ports: {
-        groups: PORT_GROUPS,
-        items: [
-          ...inputs.map((_, i) => port('in', `in${i}`, inputLabel(component, i), 0, rowY(i))),
-          // The result leaves by the title, level with no input: a wire passing behind the next
-          // part never seems to feed it.
-          port('out', 'out', '', COMPONENT_WIDTH, HEADER / 2),
-        ],
-      },
-    })
+  const formulas = placed.nodes.map(
+    ({ id, formula, at: [x, y] }) =>
+      new Node.formula({
+        id: formulaCell(id),
+        position: { x, y },
+        size: FORMULA_SIZE,
+        attrs: {
+          root: { 'data-selected': id === selected, title: `${id} = ${formula}` },
+          title: { text: id },
+          formula: { text: formula },
+        },
+        ports: { groups: PORT_GROUPS, items: [port('out', 'out', FORMULA_SIZE.width, HEADER / 2, '')] },
+      }),
+  )
+
+  const reads = strategy.nodes.flatMap(({ id, formula }) =>
+    [...new Set(namesIn(formula))].flatMap((name) => {
+      const source = sourceOf(name, ids)
+      return source ? [new ReadWire({ source, target: { id: formulaCell(id), anchor: { name: 'left' } } })] : []
+    }),
+  )
+  const keys = strategy.keys.flatMap(({ by }, index) => {
+    const source = sourceOf(by, ids)
+    return source ? [new KeyWire({ source, target: { id: 'output', port: `key${index}` }, key: index })] : []
   })
 
-  // A wire runs from where an input or a key takes its value; a number has none.
-  const wire = (source: Source, target: { id: string; port: string }, ends: Target) => {
-    if ('value' in source) return []
-    const from =
-      'lot' in source
-        ? { id: 'lot', port: source.lot }
-        : 'tool' in source
-          ? { id: 'tool', port: source.tool }
-          : { id: selectionKey({ kind: 'component', id: source.node }), port: 'out' }
-    return [new Wire({ source: from, target, ends })]
+  return {
+    size,
+    cells: [
+      input('lot', LOT_Y, 'Waiting lot', LOT_MEASURES),
+      input('tool', TOOL_Y, 'Free tool', TOOL_MEASURES),
+      output,
+      ...formulas,
+      ...reads,
+      ...keys,
+    ],
   }
-  const wires = [
-    ...strategy.nodes.flatMap((component) =>
-      component.in.flatMap((source, input) =>
-        wire(source, { id: selectionKey({ kind: 'component', id: component.id }), port: `in${input}` }, { component: component.id, input }),
-      ),
-    ),
-    ...strategy.keys.flatMap((source, key) => wire(source, { id: 'output', port: `key${key}` }, { key })),
-  ]
-
-  return [
-    input('lot', LOT_Y, 'Waiting lot', LOT_MEASURES),
-    input('tool', TOOL_Y, 'Free tool', TOOL_MEASURES),
-    output,
-    ...components,
-    ...wires,
-  ]
 }
 
-/** The source of a wire drawn from `magnet`: a measure of an input or a component's result. */
-function sourceOf(view: dia.CellView, magnet: SVGElement): Source | undefined {
-  const port = view.findAttribute('port', magnet)
-  const selection = selectionOf(view.model.id)
-  if (!port || selection.kind === 'output') return undefined
-  if (selection.kind === 'lot') return { lot: port as LotMeasure }
-  return selection.kind === 'tool' ? { tool: port as ToolMeasure } : { node: selection.id }
+/** The port at `target`, its dot or its label: JointJS marks the dot of a port with its id. */
+const portAt = (target: Element) => target.closest('.joint-port')?.querySelector('[port]')?.getAttribute('port') ?? undefined
+
+/** The name at `target` on `view`: a measure of an input or a formula. */
+function nameAt(view: dia.CellView, target: Element): string | undefined {
+  const formula = formulaOf(view.model.id)
+  if (formula !== undefined) return formula
+  const id = String(view.model.id)
+  return id === 'lot' || id === 'tool' ? portAt(target) : undefined
 }
 
-/** The input a wire dropped on `magnet` feeds: a key of the start order or a component's input. */
-function targetOf(view: dia.CellView, magnet: SVGElement): Target | undefined {
-  const port = view.findAttribute('port', magnet)
-  const selection = selectionOf(view.model.id)
-  if (!port || selection.kind === 'lot' || selection.kind === 'tool') return undefined
-  return selection.kind === 'output'
-    ? { key: Number(port.slice('key'.length)) }
-    : { component: selection.id, input: Number(port.slice('in'.length)) }
-}
-
-/**
- * Whether `source` may feed `target`: a key reads only what varies from lot to lot, and no
- * component reads its own result.
- */
-function allowed(strategy: Strategy, source: Source, target: Target) {
-  if ('key' in target) return isKeySource(source)
-  if (!('node' in source)) return true
-  return source.node !== target.component && !reads(strategy, source.node, target.component)
+/** The key of the start order at `target`, if it is one. */
+function keyAt(view: dia.CellView, target: Element) {
+  const port = view.model.id === 'output' ? portAt(target) : undefined
+  return port === undefined ? undefined : Number(port.slice('key'.length))
 }
 
 /**
@@ -266,7 +240,6 @@ function allowed(strategy: Strategy, source: Source, target: Target) {
 export function createCanvas(container: HTMLElement, events: CanvasEvents) {
   let shown: Strategy = { nodes: [], keys: [] }
   let size = LEAST
-  let selected: string | undefined
   const graph = new dia.Graph({}, { cellNamespace: shapes })
   const paper = new dia.Paper({
     model: graph,
@@ -274,51 +247,76 @@ export function createCanvas(container: HTMLElement, events: CanvasEvents) {
     width: LEAST.width,
     height: LEAST.height,
     gridSize: 8,
-    defaultLink: () => new Wire(),
+    defaultLink: () => new KeyWire(),
     defaultConnector: { name: 'smooth' },
     linkPinning: false,
     snapLinks: { radius: 24 },
     markAvailable: true,
     restrictTranslate: true,
-    // Only components move; a wire changes by being drawn again or cut.
+    // Formulas move; a key changes by being drawn again, turned or cut.
     interactive: (view) =>
-      !view.model.isLink() && { elementMove: selectionOf(view.model.id).kind === 'component', addLinkFromMagnet: true },
+      !view.model.isLink() && { elementMove: formulaOf(view.model.id) !== undefined, addLinkFromMagnet: true },
+    // A key reads what varies from lot to lot: a lot measure or a formula.
     validateConnection: (sourceView, sourceMagnet, targetView, targetMagnet) => {
-      if (!sourceMagnet || !targetMagnet || sourceView === targetView) return false
-      const source = sourceOf(sourceView, sourceMagnet)
-      const target = targetOf(targetView, targetMagnet)
-      return source !== undefined && target !== undefined && allowed(shown, source, target)
+      if (!sourceMagnet || !targetMagnet || keyAt(targetView, targetMagnet) === undefined) return false
+      const name = nameAt(sourceView, sourceMagnet)
+      return name !== undefined && !(name in TOOL_MEASURES)
     },
   })
   container.append(paper.el)
 
+  // A name pointed at while a formula is written goes into the formula, and nowhere else.
+  const pick = (event: PointerEvent) => {
+    const target = event.target as Element
+    const view = paper.findView<dia.ElementView>(target)
+    const name = view && nameAt(view, target)
+    if (name !== undefined && events.pick(name)) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }
+  container.addEventListener('pointerdown', pick, { capture: true })
+
   paper.on('link:connect', (view: dia.LinkView, _event: dia.Event, targetView: dia.CellView, targetMagnet: SVGElement) => {
-    const sourceView = view.getEndView('source')
-    const sourceMagnet = view.getEndMagnet('source')
-    const source = sourceView && sourceMagnet && sourceOf(sourceView, sourceMagnet)
-    const target = targetOf(targetView, targetMagnet)
-    if (source && target) events.edit((strategy) => connect(strategy, source, target))
+    const source = view.getEndView('source')
+    const magnet = view.getEndMagnet('source')
+    const name = source && magnet ? nameAt(source, magnet) : undefined
+    const key = keyAt(targetView, targetMagnet)
+    if (name !== undefined && key !== undefined) events.edit((strategy) => setKey(strategy, key, name))
   })
-  paper.on('element:pointerclick', (view: dia.ElementView) => events.select(selectionOf(view.model.id)))
+  paper.on('element:pointerclick', (view: dia.ElementView, event: dia.Event) => {
+    const key = keyAt(view, event.target as Element)
+    if (key !== undefined && key < shown.keys.length) events.edit((strategy) => flipKey(strategy, key))
+    events.select(formulaOf(view.model.id))
+  })
+  paper.on('blank:pointerclick', () => events.select(undefined))
+  paper.on('element:pointerdblclick', (view: dia.ElementView) => {
+    const formula = positioned(shown).nodes.find(({ id }) => id === formulaOf(view.model.id))
+    if (formula) events.open(formula)
+  })
+  paper.on('blank:pointerdblclick', (_event: dia.Event, x: number, y: number) =>
+    events.open({ at: [Math.round(x - FORMULA_SIZE.width / 2), Math.round(y - HEADER / 2)] }),
+  )
   paper.on('element:pointerup', (view: dia.ElementView) => {
-    const selection = selectionOf(view.model.id)
-    if (selection.kind !== 'component') return
+    const id = formulaOf(view.model.id)
+    if (id === undefined) return
     const { x, y } = view.model.position()
     events.edit((strategy) => {
-      const at = strategy.nodes.find((component) => component.id === selection.id)?.at
-      return at?.[0] === x && at[1] === y ? strategy : moveComponent(strategy, selection.id, [x, y])
+      const at = strategy.nodes.find((component) => component.id === id)?.at
+      return at?.[0] === x && at[1] === y ? strategy : moveComponent(strategy, id, [x, y])
     })
   })
-  // A wire shows a button that cuts it while the pointer is on it.
+  // A key's wire shows a button that cuts it while the pointer is on it.
   paper.on('link:mouseenter', (view: dia.LinkView) => {
-    const ends: Target = view.model.get('ends')
+    const key: number | undefined = view.model.get('key')
+    if (key === undefined) return
     const cut = new linkTools.Remove({
       distance: '50%',
       markup: [
         { tagName: 'circle', selector: 'button', className: 'wire-cut', attributes: { r: 9, cursor: 'pointer' } },
         { tagName: 'path', selector: 'icon', className: 'wire-cut-icon', attributes: { d: 'M -4 -4 4 4 M -4 4 4 -4' } },
       ],
-      action: () => events.edit((strategy) => disconnect(strategy, ends)),
+      action: () => events.edit((strategy) => removeKey(strategy, key)),
     })
     view.addTools(new dia.ToolsView({ tools: [cut] }))
   })
@@ -334,21 +332,19 @@ export function createCanvas(container: HTMLElement, events: CanvasEvents) {
   resize.observe(container)
 
   return {
-    show(strategy: Strategy, selection: Selection) {
+    show(strategy: Strategy, selected: string | undefined) {
       shown = strategy
-      const placed = positioned(strategy)
-      const drawn = layout(placed.nodes)
+      const drawn = cells(strategy, selected)
       size = drawn.size
-      graph.resetCells(cells(placed, selection, drawn.outputX))
+      graph.resetCells(drawn.cells)
       fit()
-      // A part chosen anew comes into view; the first part shown leaves the page where it is.
-      const key = selectionKey(selection)
-      if (selected !== undefined && key !== selected) {
-        paper.findViewByModel(key)?.el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      }
-      selected = key
+    },
+    /** Where the point `at` of the drawing is, in pixels from the drawing's top left corner. */
+    pixel([x, y]: [number, number]) {
+      return paper.localToPaperPoint(x, y)
     },
     remove() {
+      container.removeEventListener('pointerdown', pick, { capture: true })
       resize.disconnect()
       paper.remove()
     },

@@ -1,7 +1,7 @@
 // Messages between the UI and the fab worker, which runs the SMT2020 fab model (see `runFab` in
 // crates/sim-wasm).
 
-/** The dataset the worker holds. */
+/** The dataset the worker runs: SMT2020 dataset 1, which the engine carries. */
 export interface FabDatasetInfo {
   name: string
   toolGroups: number
@@ -62,13 +62,10 @@ export interface FabResult extends FabReports {
   memoryBytes: number
 }
 
-export type FabRequest =
-  | { type: 'load'; name: string; files: File[] }
-  | { type: 'run'; request: FabRunRequest }
+export type FabRequest = { type: 'run'; request: FabRunRequest }
 
 export type FabResponse =
-  | { type: 'ready' }
-  | { type: 'loaded'; dataset: FabDatasetInfo }
+  | { type: 'ready'; dataset: FabDatasetInfo }
   | { type: 'week'; week: FabWeek }
   | { type: 'result'; result: FabResult }
   | { type: 'error'; message: string }

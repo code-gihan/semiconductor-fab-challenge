@@ -471,10 +471,10 @@ mod ranking {
 
     #[test]
     fn strategy_keys_rank_like_the_criteria() {
-        // The critical ratio as components: due in 6 h or 4 h for 3 h of work.
+        // The critical ratio as a formula: due in 6 h or 4 h for 3 h of work.
         let critical_ratio = r#"{
-            "nodes": [{ "id": "cr", "op": "divide", "in": [{ "lot": "due_hours" }, { "lot": "work_left_hours" }] }],
-            "keys": [{ "node": "cr" }]
+            "nodes": [{ "id": "cr", "formula": "due_hours / work_left_hours" }],
+            "keys": [{ "by": "cr" }]
         }"#;
         let queue = [waiting(1, SimTime::from_hours(6), None), waiting(2, SimTime::from_hours(4), None)];
         assert_eq!(select_by_strategy(critical_ratio, SimTime::ZERO, &queue), Some(Selection::Lot(1)));
@@ -482,12 +482,11 @@ mod ranking {
         // The queue time critical ratio: 1 h left for 2 h of work against 1 h late; outside a segment last.
         let queue_time_critical_ratio = r#"{
             "nodes": [
-                { "id": "ratio", "op": "divide", "in": [{ "lot": "queue_time_left_hours" }, { "lot": "queue_time_work_hours" }] },
-                { "id": "late", "op": "multiply", "in": [{ "lot": "queue_time_left_hours" }, { "lot": "queue_time_work_hours" }] },
-                { "id": "qtcr", "op": "if", "compare": "greater",
-                  "in": [{ "lot": "queue_time_left_hours" }, { "value": 0 }, { "node": "ratio" }, { "node": "late" }] }
+                { "id": "ratio", "formula": "queue_time_left_hours / queue_time_work_hours" },
+                { "id": "late", "formula": "queue_time_left_hours * queue_time_work_hours" },
+                { "id": "qtcr", "formula": "if(queue_time_left_hours > 0, ratio, late)" }
             ],
-            "keys": [{ "node": "qtcr" }]
+            "keys": [{ "by": "qtcr" }]
         }"#;
         let day = SimTime::from_days(1);
         let queue = [waiting(1, day, None), waiting(2, day, Some(SimTime::from_hours(2))), waiting(3, day, Some(SimTime::ZERO))];
@@ -500,9 +499,9 @@ mod ranking {
     fn strategy_ties_go_by_the_next_key_then_by_arrival() {
         // Equal priority; the shortest wait first, so the lot that arrived last.
         let queue = [waiting(1, SimTime::from_days(1), None), waiting(2, SimTime::from_days(1), None)];
-        let shortest_wait = r#"{ "nodes": [], "keys": [{ "lot": "priority" }, { "lot": "waiting_hours" }] }"#;
+        let shortest_wait = r#"{ "nodes": [], "keys": [{ "by": "priority" }, { "by": "waiting_hours" }] }"#;
         assert_eq!(select_by_strategy(shortest_wait, minutes(10), &queue), Some(Selection::Lot(1)));
-        let priority_only = r#"{ "nodes": [], "keys": [{ "lot": "priority" }] }"#;
+        let priority_only = r#"{ "nodes": [], "keys": [{ "by": "priority" }] }"#;
         assert_eq!(select_by_strategy(priority_only, minutes(10), &queue), Some(Selection::Lot(0)));
     }
 
@@ -522,27 +521,24 @@ mod ranking {
         };
         // A measure of the lots as the key, the smallest or the largest first.
         let by = |measure: &str, largest_first: bool| {
-            select(&format!(r#"{{ "nodes": [], "keys": [{{ "lot": "{measure}", "largest_first": {largest_first} }}] }}"#))
+            select(&format!(r#"{{ "nodes": [], "keys": [{{ "by": "{measure}", "largest_first": {largest_first} }}] }}"#))
         };
         assert_eq!([by("age_hours", false), by("age_hours", true)], [Some(Selection::Lot(0)), Some(Selection::Lot(1))]);
         assert_eq!([by("steps_left", false), by("steps_left", true)], [Some(Selection::Lot(1)), Some(Selection::Lot(0))]);
 
-        // Lot 1 if the reading is `value`, else lot 0, the first to arrive.
-        let lot_1_if = |source: &str, value: f64, then: &str| {
-            let key = format!(
-                r#"{{ "id": "key", "op": "if", "compare": "equal", "in": [{source}, {{ "value": {value} }}, {then}, {{ "value": 1 }}] }}"#
-            );
-            select(&format!(r#"{{ "nodes": [{key}], "keys": [{{ "node": "key" }}] }}"#))
+        // Lot 1 if the measure reads `value`, else lot 0, the first to arrive.
+        let lot_1_if = |measure: &str, value: f64, then: &str| {
+            let key = format!(r#"{{ "id": "key", "formula": "if({measure} == {value}, {then}, 1)" }}"#);
+            select(&format!(r#"{{ "nodes": [{key}], "keys": [{{ "by": "key" }}] }}"#))
         };
         // Of the lots, only lot 1 reads `value`: it takes key 0, lot 0 key 1.
-        assert_eq!(lot_1_if(r#"{ "lot": "age_hours" }"#, 5.0, r#"{ "value": 0 }"#), Some(Selection::Lot(1)));
-        assert_eq!(lot_1_if(r#"{ "lot": "steps_left" }"#, 2.0, r#"{ "value": 0 }"#), Some(Selection::Lot(1)));
+        assert_eq!(lot_1_if("age_hours", 5.0, "0"), Some(Selection::Lot(1)));
+        assert_eq!(lot_1_if("steps_left", 2.0, "0"), Some(Selection::Lot(1)));
         // Both lots read the tool: then the shorter wait, lot 1, else 1 for both, lot 0.
-        let waiting = r#"{ "lot": "waiting_hours" }"#;
-        assert_eq!(lot_1_if(r#"{ "tool": "queue_lots" }"#, 2.0, waiting), Some(Selection::Lot(1)));
-        assert_eq!(lot_1_if(r#"{ "tool": "queue_lots" }"#, 3.0, waiting), Some(Selection::Lot(0)));
-        assert_eq!(lot_1_if(r#"{ "tool": "setup_run" }"#, 4.0, waiting), Some(Selection::Lot(1)));
-        assert_eq!(lot_1_if(r#"{ "tool": "batching" }"#, 0.0, waiting), Some(Selection::Lot(1)));
+        assert_eq!(lot_1_if("queue_lots", 2.0, "waiting_hours"), Some(Selection::Lot(1)));
+        assert_eq!(lot_1_if("queue_lots", 3.0, "waiting_hours"), Some(Selection::Lot(0)));
+        assert_eq!(lot_1_if("setup_run", 4.0, "waiting_hours"), Some(Selection::Lot(1)));
+        assert_eq!(lot_1_if("batching", 0.0, "waiting_hours"), Some(Selection::Lot(1)));
     }
 
     #[test]

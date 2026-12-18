@@ -10,10 +10,10 @@ When a tool of a tool group is free, every lot waiting at that tool group that t
 goes through the strategy:
 
 1. **Inputs: the waiting lot and the free tool.** The strategy reads the lot's measures and the
-   tool's. The tool's are the same for every lot, so they choose the rule by the situation (an
-   `if` on the queue's length, say) and are never a key themselves.
-2. **Components** compute new values from measures, numbers and other components.
-3. **Output: the start order.** Up to four keys, each a lot measure or a component, and each
+   tool's. The tool's are the same for every lot, so a formula reads them to choose the rule by the
+   situation (`if(queue_lots > 20, …, …)`), and they are never a key themselves.
+2. **Formulas** compute new values from measures, numbers and other formulas, each under a name.
+3. **Output: the start order.** Up to four keys, each a lot measure or a formula, and each
    smallest first or largest first. The tool starts the lot that comes first by the first key;
    lots that tie go by the second key, and so on, and lots that tie on every key go in the order
    they arrived. A value that is not a number sorts last either way.
@@ -24,7 +24,7 @@ applies to every tool group.
 
 ### Measures
 
-Of the waiting lot, `{ "lot": measure }`:
+Of the waiting lot:
 
 | Measure | Meaning |
 | --- | --- |
@@ -41,7 +41,7 @@ Of the waiting lot, `{ "lot": measure }`:
 | `queue_time_left_hours` | hours until the segment's last step must start; negative once violated, infinite outside a segment |
 | `queue_time_work_hours` | raw processing hours from the lot's step through the segment's last step; 0 outside a segment |
 
-Of the free tool, `{ "tool": measure }`:
+Of the free tool:
 
 | Measure | Meaning |
 | --- | --- |
@@ -52,22 +52,24 @@ Of the free tool, `{ "tool": measure }`:
 A strategy sees only its own tool group: in the DEVS model a tool group knows nothing of the queues
 of the others, so a measure such as the queue at the lot's next step is not offered.
 
-### Components
+### Formulas
 
-| `op` | Inputs | Value |
-| --- | --- | --- |
-| `add` | A, B | A + B |
-| `subtract` | A, B | A − B |
-| `multiply` | A, B | A × B |
-| `divide` | A, B | A ÷ B |
-| `power` | A, B | A to the power B |
-| `min` | A, B | the smaller; an input that is not a number gives the other |
-| `max` | A, B | the larger; an input that is not a number gives the other |
-| `abs` | A | \|A\| |
-| `exp` | A | e to the power A |
-| `log` | A | the natural logarithm of A: −∞ at 0, not a number below |
-| `floor` | A | A rounded down to a whole number |
-| `if` | A, B, Then, Else | Then if `A compare B` holds, else Else; `compare` is `less`, `less_or_equal`, `equal`, `greater_or_equal` or `greater`, and a comparison with a value that is not a number does not hold |
+A formula is written as in a spreadsheet, with the names of measures and of other formulas:
+`due_hours / work_left_hours`, or `priority / process_hours * exp(max(slack, 0) / -72)`.
+
+| Written | Value |
+| --- | --- |
+| `a + b`, `a - b`, `a * b`, `a / b` | the sum, difference, product, quotient |
+| `a ^ b` | a to the power b |
+| `a < b`, `a <= b`, `a == b`, `a >= b`, `a > b` | 1 if it holds, else 0; a comparison with a value that is not a number does not hold |
+| `min(a, b, …)`, `max(a, b, …)` | the smallest, the largest; an input that is not a number is passed over |
+| `abs(a)`, `floor(a)` | \|a\|; a rounded down to a whole number |
+| `exp(a)`, `log(a)` | e to the power a; the natural logarithm of a, −∞ at 0 and not a number below |
+| `if(c, then, else)` | then if c is a number other than 0, else else |
+
+Powers bind tightest and run right to left (`2 ^ 3 ^ 2` is 2⁹), then signs (`-2 ^ 2` is −4), then
+`*` and `/`, then `+` and `-`, and the comparisons last, so `a - b > 0` compares the difference.
+A number is written as `72`, `0.5` or `1e-3`.
 
 A strategy gives the same order in the browser and in the ranking run. Arithmetic, minimum,
 maximum, comparison, `abs` and `floor` are exact in IEEE 754. `exp`, `log` and `power` are not, and
@@ -82,32 +84,25 @@ engine checks it (`Strategy::from_json` in
 
 ```json
 {
-  "name": "Critical ratio",
-  "nodes": [
-    { "id": "hot", "op": "multiply", "in": [{ "lot": "priority" }, { "value": -1 }], "at": [232, 24] },
-    { "id": "cr", "op": "divide", "in": [{ "lot": "due_hours" }, { "lot": "work_left_hours" }], "at": [232, 168] }
-  ],
-  "keys": [{ "node": "hot" }, { "node": "cr" }]
+  "name": "Hot lots first, then the critical ratio",
+  "nodes": [{ "id": "cr", "formula": "due_hours / work_left_hours", "at": [328, 24] }],
+  "keys": [{ "by": "priority", "largest_first": true }, { "by": "cr" }]
 }
 ```
 
-The same order with the hot lots put first by the largest priority instead:
-`"keys": [{ "lot": "priority", "largest_first": true }, { "node": "cr" }]`.
+- `nodes` are the formulas: an `id`, the name other formulas and the keys read them by, and the
+  `formula`. `at` is where the editor draws it.
+- `keys` are the start order's keys, first first: the name of a lot measure or a formula, with
+  `"largest_first": true` to put the largest value first. A key may not be a measure of the free
+  tool, which is the same for every lot.
 
-- `nodes` are the components: an `id` of their own, the `op`, `compare` for an `if`, and `in`, one
-  source for each input. `at` is where the editor draws the component.
-- A source is `{ "lot": measure }`, `{ "tool": measure }`, `{ "node": id }` or
-  `{ "value": number }`.
-- `keys` are the start order's keys, first first: a lot measure or a component, with
-  `"largest_first": true` to put the largest value first. A key may not be a fixed number or a
-  measure of the free tool, which are the same for every lot.
-
-A strategy is refused, with the reason, if it has more than 32 components or 4 keys, two
-components with one `id`, a component with the wrong number of inputs, a reference to a component
-that does not exist, or a component that reads its own result through others.
+A strategy is refused, with the reason, if it has more than 32 formulas or 4 keys, a formula
+longer than 500 characters or one that cannot be read, an `id` that is a measure's or a function's
+name or names two formulas, a name that is no measure or formula, or a formula that reads its own
+result through others.
 
 The templates in the editor are the SMT2020 rules, hot lots first, the critical ratio, the
-queue-time critical ratio of the CQT study, and the apparent tardiness cost. Built from components,
+queue-time critical ratio of the CQT study, and the apparent tardiness cost. Written as formulas,
 the queue-time critical ratio orders lots exactly as the engine's own `queue_time_critical_ratio`
 ranking does: over a year of dataset 1 both give the same week-by-week results.
 
@@ -126,28 +121,36 @@ setup term or a rule by the length of the queue.
 words for each part (`parts.ts`), the templates, and the editor:
 
 - `canvas.ts` draws the strategy with JointJS (`@joint/core`): the waiting lot and the free tool on
-  the left, one output dot per measure; the start order on the right, one input dot per key and one
-  more to add a key, each labelled with its order; the components between. Dragging from an output
-  dot to an input dot wires them; a wire that would make a component read its own result, or a key
-  read the free tool, is refused. Pointing at a wire shows a button that cuts it. Components move
-  by dragging, and the drawing grows to hold them: the start order stays right of every component,
-  and there is always room below the lowest. Past the width of its container the drawing shrinks,
-  and below three quarters of its size it scrolls.
-- `layout.ts` places the components: a new one at the first free place of a grid, and those of a
+  the left, one dot per measure; the start order on the right, one dot per key and one more to add
+  a key; the formulas between, each with its name and its formula. A dashed wire runs from every
+  name a formula reads to the formula; it is drawn from the formula and has nothing to do. Dragging
+  a measure or a formula onto a key sorts by it (a free tool's measure is refused), clicking a key
+  turns its order, and pointing at a key's wire shows a button that cuts it. Formulas move by
+  dragging, and the drawing grows to hold them: the start order stays right of every formula, and
+  there is always room below the lowest. Past the width of its container the drawing shrinks, and
+  below three quarters of its size it scrolls.
+- `StrategyEditor.tsx` writes formulas in place. Double-clicking the canvas, or **Add formula**,
+  opens a field for a new one, `name = formula`; double-clicking a formula, or Enter on the one
+  chosen, opens it. While it is open, clicking a measure or a formula puts its name in at the
+  cursor. Enter keeps it once the engine takes the strategy with it, and shows the engine's reason
+  if not; Esc lets it go. A formula renamed is renamed where it is read and sorted by. On the
+  canvas, Delete removes the chosen formula (not while another reads it), Ctrl+Z and Ctrl+Y (or
+  Ctrl+Shift+Z) undo and redo the last hundred changes (`history.ts`), and Ctrl+C and Ctrl+V copy
+  the chosen formula as `name = formula` and paste one under a name of its own.
+- `layout.ts` places the formulas: a new one at the first free place of a grid, and those of a
   strategy opened without places (pasted JSON, or a ranked strategy written by hand) in columns by
   depth, so that wires run left to right.
-- `Inspector.tsx` shows the part selected on the canvas or in its own list: what each measure
-  means, the keys of the start order with their order, or a component's name, comparison and
-  inputs, each a measure, a component or a number. Everything the canvas does can be done here from
-  the keyboard.
 - `StrategyJson.tsx` shows the strategy as JSON, to copy and keep or share. A strategy pasted there
-  opens once the engine takes it: `check.ts` asks the engine's WebAssembly `checkStrategy`, so the
-  editor refuses what the ranking would refuse, with the same reason.
+  opens once the engine takes it.
 
-The strategy is React state of the page. The canvas only shows it: every change made on the
-canvas goes back as an edit, and the strategy that results is drawn again. The editor loads apart
-from the page, as it brings JointJS. The canvas is released with the editor (`paper.remove()`), and
-its size follows its container through a `ResizeObserver`; nothing polls.
+`check.ts` asks the engine's WebAssembly `checkStrategy` about every formula written or pasted and
+every strategy opened, so the editor refuses what the ranking would refuse, with the same reason;
+the editor shows once the engine is loaded, so the check is at once. The strategy is React state of the page. The canvas only shows it: every change made
+on the canvas goes back as an edit, and the strategy that results is drawn again. The fab runs
+again whenever the rule changes: moving a formula or naming the strategy changes no lot's place and
+runs nothing. A change during a run stops it by ending its worker. The editor loads apart from the
+page, as it brings JointJS. The canvas is released with the editor (`paper.remove()`), and its size
+follows its container through a `ResizeObserver`; nothing polls.
 
 ## The ranking
 
@@ -189,13 +192,12 @@ in the editor filled in. Submitting needs a GitHub account; editing the issue ra
 ### The Action
 
 [`.github/workflows/rank.yml`](../.github/workflows/rank.yml) runs on every issue opened or edited
-with the `strategy` label. It downloads the SMT2020 data from its publisher (kept between runs in
-the Actions cache, never in the repository) and runs the ranking tool
-([`crates/ranking`](../crates/ranking)) in two steps:
+with the `strategy` label. It runs the ranking tool ([`crates/ranking`](../crates/ranking)), which
+carries dataset 1 as the site's engine does, in two steps:
 
 ```sh
-ranking score "<AutoSched/dataset 1>" issue.json entry.json   # runs the strategy, writes its entry
-ranking enter entry.json leaderboard.json                     # enters it, prints the answer
+ranking score issue.json entry.json              # runs the strategy, writes its entry
+ranking enter entry.json leaderboard.json        # enters it, prints the answer
 ```
 
 `score` reads the issue as `gh issue view --json number,author,body,updatedAt` gives it and takes
@@ -215,12 +217,12 @@ Scoring one strategy takes about two minutes on an i7-10700; five at once take f
 ## Experiments
 
 A strategy file runs natively too, for a sweep over a parameter such as the look-ahead `K` of the
-apparent tardiness cost: save the JSON from the editor and give it to the run example (the
-arguments after the folder are days, warm-up days and the seed; see
+apparent tardiness cost: save the JSON from the editor and give it to the run example with the
+folder of dataset 1 (the arguments after the folder are days, warm-up days and the seed; see
 [`devs-smt2020.md`](devs-smt2020.md)).
 
 ```sh
-cargo run --release -p smt2020 --example run -- "<AutoSched/dataset 1>" 182 91 1 atc.json
+cargo run --release -p smt2020 --example run -- crates/smt2020/data 182 91 1 atc.json
 ```
 
 It prints the same weekly figures the site shows. Natively and in the browser a strategy gives the

@@ -1,7 +1,7 @@
 # semiconductor-fab-challenge
 
 No-code dispatching challenge on a semiconductor FAB production and logistics simulation
-(SMT2020 + SMAT2022). Players build dispatching strategies from components on a canvas, run the fab
+(SMT2020 + SMAT2022). Players build dispatching strategies from formulas on a canvas, run the fab
 in the browser, and are ranked by queue-time violations as long as the fab keeps flowing.
 
 Site: https://code-gihan.github.io/semiconductor-fab-challenge/
@@ -17,7 +17,7 @@ In development. What runs today:
 - `sim-wasm`, their WebAssembly bindings, running in Web Workers on the site.
 - The site, with a live benchmark of the engine's three pending-event sets, the strategy editor
   ([JointJS](https://github.com/clientIO/joint) free edition, `@joint/core`), and the SMT2020 fab
-  run with the visitor's strategy on a model folder they choose.
+  run with the visitor's strategy at once: the engine carries dataset 1.
 - The ranking: strategies submitted as GitHub issues are scored by a GitHub Action
   ([`docs/strategy.md`](docs/strategy.md)).
 
@@ -85,9 +85,10 @@ Every push to `main` runs the tests, builds the site and deploys it.
 - SharpSim by Kwanwoo Lee, MIT licence; its notice is kept in
   [`crates/des-engine/LICENSE-SharpSim`](crates/des-engine/LICENSE-SharpSim).
 - SMT2020 (Kopp, Hassoun, Kalir and Mönch) and SMAT2022 (Lee, Song, Chang and Park) are the
-  models the challenge uses. Their data is not in this repository: download SMT2020 from
-  [FernUniversität in Hagen](https://p2schedgen.fernuni-hagen.de/index.php/downloads/simulation)
-  and choose a model folder on the site, or put it in `data/SMT2020` for the data tests (see
+  models the challenge uses. SMT2020 comes from
+  [FernUniversität in Hagen](https://p2schedgen.fernuni-hagen.de/index.php/downloads/simulation);
+  its dataset 1 is in [`crates/smt2020/data`](crates/smt2020/data), which the site and the ranking
+  both run. The other datasets go in `data/SMT2020` for their tests (see
   [`docs/devs-smt2020.md`](docs/devs-smt2020.md)).
 - Photographs from Wikimedia Commons, credited by title, author and licence in
   [`web/src/content/photos.ts`](web/src/content/photos.ts) and in the site's footer.

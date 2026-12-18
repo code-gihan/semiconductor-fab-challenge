@@ -1,15 +1,14 @@
-// The engine checks a strategy written as JSON as the fab and the ranking read it, so the editor
-// takes in no strategy they would refuse. The engine loads here on the first check.
+// The engine checks every strategy the editor takes in, as the fab and the ranking read it, so the
+// editor never holds one they would refuse. The editor shows once the engine has loaded.
 import init, { checkStrategy } from '../pkg/sim_wasm'
+import type { Strategy } from './strategy'
 
-let engine: ReturnType<typeof init> | undefined
+export const engineLoaded = init()
 
-/** Why the engine refuses the strategy written as `json`, or undefined if it takes it. */
-export async function refusal(json: string): Promise<string | undefined> {
-  engine ??= init()
-  await engine
+/** Why the engine refuses `strategy`, or undefined if it takes it. Only once the engine has loaded. */
+export function refusal(strategy: Strategy | string): string | undefined {
   try {
-    checkStrategy(json)
+    checkStrategy(typeof strategy === 'string' ? strategy : JSON.stringify(strategy))
     return undefined
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
