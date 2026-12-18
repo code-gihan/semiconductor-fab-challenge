@@ -2,7 +2,7 @@
 
 No-code dispatching challenge on a semiconductor FAB production and logistics simulation
 (SMT2020 + SMAT2022). Players build dispatching strategies from components on a canvas, run the fab
-in the browser, and are ranked by queue-time violations.
+in the browser, and are ranked by queue-time violations as long as the fab keeps flowing.
 
 Site: https://code-gihan.github.io/semiconductor-fab-challenge/
 

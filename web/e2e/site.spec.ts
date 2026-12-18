@@ -113,29 +113,37 @@ test.describe('the site', () => {
     await expect(editor.locator('.wire')).toHaveCount(15)
   })
 
+  test('wires a dot that another wire passes over', async ({ page }) => {
+    const editor = page.locator('#strategy')
+    await editor.getByRole('button', { name: 'Hot lots first, then first come', exact: true }).click()
+    // The new component lands on the wire from hot to the start order.
+    await editor.getByRole('button', { name: 'Subtract', exact: true }).click()
+    await port(editor, 'component:c2', 'out').dragTo(port(editor, 'output', 'key1'))
+    await expect(page.locator('#fab').getByText('Sort by hot, then by c2')).toBeVisible()
+  })
+
   test('submits the strategy in the editor and opens ranked ones', async ({ page }) => {
     const ranked = {
       name: 'Hot lots first, then first come',
       nodes: [{ id: 'hot', op: 'multiply', in: [{ lot: 'priority' }, { value: -1 }], at: [232, 24] }],
       keys: [{ node: 'hot' }],
     }
+    const entry = (name: string, author: string, violated: number, cycleTime: number) => ({
+      name,
+      author,
+      issue: 7,
+      submitted: '2026-12-18T10:00:00Z',
+      queueTimeViolatedPercent: violated,
+      queueTimes: 2061491,
+      cycleTimeDays: cycleTime,
+      onTimePercent: 76.51,
+      strategy: ranked,
+    })
     await page.route(LEADERBOARD, (route) =>
       route.fulfill({
         json: {
-          scenario: { dataset: 'HVLM_Model', days: 1456, warmupDays: 364, seed: 1 },
-          entries: [
-            {
-              name: ranked.name,
-              author: 'someone',
-              issue: 7,
-              submitted: '2026-12-18T10:00:00Z',
-              queueTimeViolatedPercent: 6.853,
-              queueTimes: 2061491,
-              cycleTimeDays: 41.415,
-              onTimePercent: 76.51,
-              strategy: ranked,
-            },
-          ],
+          scenario: { dataset: 'HVLM_Model', days: 1456, warmupDays: 364, seed: 1, cycleTimeLimitDays: 50.32 },
+          entries: [entry(ranked.name, 'someone', 6.853, 41.415), entry('Critical ratio', 'another', 2.65, 196.36)],
         },
       }),
     )
@@ -150,9 +158,15 @@ test.describe('the site', () => {
     expect(JSON.parse(url.searchParams.get('strategy') ?? '').keys).toHaveLength(4)
 
     await expect(
-      ranking.getByText('Every strategy runs HVLM_Model for 208 weeks with seed 1; the 156 weeks after a 52-week warm-up are scored.'),
+      ranking.getByText(
+        'Every strategy runs HVLM_Model for 208 weeks with seed 1; the 156 weeks after a 52-week warm-up are scored. ' +
+          'The fab keeps flowing while its mean cycle time stays within 50.32 days, 1.2 times that of the SMT2020 rules; ' +
+          'strategies over the limit follow, the shortest cycle time first.',
+      ),
     ).toBeVisible()
-    const row = ranking.getByRole('row').filter({ hasText: 'someone' })
+    const rows = ranking.getByRole('row')
+    await expect(rows).toHaveText([/^Rank/, /^1Hot lots first/, 'Over the cycle-time limit: the fab clogs', /^2Critical ratio/])
+    const row = rows.filter({ hasText: 'someone' })
     await expect(row.getByRole('cell')).toHaveText([ranked.name, 'someone', '6.85%', '41.4 days', '76.5%', 'Open in the editor'])
     await row.getByRole('button', { name: 'Open in the editor' }).click()
     await expect(parts(page.locator('#strategy'))).toHaveText(['Waiting lot', 'Start order', 'hot'])

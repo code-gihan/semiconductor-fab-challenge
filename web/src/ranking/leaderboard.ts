@@ -10,6 +10,8 @@ export interface Scenario {
   days: number
   warmupDays: number
   seed: number
+  /** The longest mean cycle time of a fab that keeps flowing: over it, lots pile up. */
+  cycleTimeLimitDays: number
 }
 
 export interface Entry {
@@ -27,11 +29,14 @@ export interface Entry {
   strategy: Strategy
 }
 
-/** Best first. */
+/** Best first: the strategies that keep the fab flowing, then the others. */
 export interface Leaderboard {
   scenario: Scenario
   entries: Entry[]
 }
+
+/** Whether the fab kept flowing under the entry's strategy, as the ranking tool decides it. */
+export const flows = (scenario: Scenario, entry: Entry) => entry.cycleTimeDays <= scenario.cycleTimeLimitDays
 
 /** Reads the ranking once; it changes only when a strategy is ranked. */
 export function useLeaderboard() {

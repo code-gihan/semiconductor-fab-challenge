@@ -102,13 +102,32 @@ its size follows its container through a `ResizeObserver`; nothing polls.
 ## The ranking
 
 Every strategy is ranked on one scenario: dataset 1 (`HVLM_Model`) for 208 weeks with seed 1. The
-first 52 weeks are a warm-up; the 156 weeks after them are scored:
+first 52 weeks are a warm-up; the 156 weeks after them are scored.
 
-1. fewer critical queue time segments violated, in percent of those completed;
-2. then the shorter mean cycle time;
-3. then the earlier submission.
+The fab has to keep flowing. A strategy that ignores setups or favours some lots for too long
+costs the tools capacity: lots arrive faster than the fab finishes them, and the mean cycle time
+grows without end. Such a fab completes fewer queue time segments, so its share of violated ones
+can look good while hardly a lot is on time. The limit is 1.2 times the mean cycle time of the
+SMT2020 rules on the scenario, 41.935 days: 50.32 days (`Scenario::ranked` in
+[`crates/ranking`](../crates/ranking); an ignored test runs the rules again to check it).
+
+1. Strategies whose mean cycle time stays within the limit rank first: by fewer critical queue
+   time segments violated, in percent of those completed, then by the shorter mean cycle time.
+2. The others follow, the shortest mean cycle time first, then by fewer violations.
+3. Ties go to the earlier submission.
 
 Each author keeps their best entry.
+
+| Strategy | Queue times violated | Mean cycle time | On time | Rank |
+| --- | --- | --- | --- | --- |
+| Queue-time critical ratio | 6.85 % | 41.4 days | 76.5 % | 1 |
+| SMT2020 rules | 16.31 % | 41.9 days | 49.2 % | 2 |
+| Hot lots first, then first come | 12.09 % | 75.8 days | 1.7 % | 3, over the limit |
+| Queue-time slack (hot lots, then `queue_time_left_hours` − `queue_time_work_hours`) | 5.47 % | 76.8 days | 1.6 % | 4, over the limit |
+| Critical ratio | 2.65 % | 196.4 days | 3.0 % | 5, over the limit |
+
+The templates and one more strategy, scored as the Action scores them. Ranked by violations alone,
+the critical ratio, whose fab clogs, would come first.
 
 ### Submitting
 
@@ -140,5 +159,4 @@ site reads it once when the page opens, from
 which GitHub serves to any site and caches for five minutes. Each entry keeps the strategy as
 submitted, so anyone can open it in the editor.
 
-Scoring the queue-time critical ratio takes 117 s on an i7-10700: 6.85 % of 2,061,491 critical
-queue times violated, a mean cycle time of 41.4 days and 76.5 % of lots on time.
+Scoring one strategy takes about two minutes on an i7-10700; five at once take four.

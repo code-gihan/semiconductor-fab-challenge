@@ -67,6 +67,10 @@ fn score(dataset: &Path, issue: &Path, entry: &Path) -> Result<String, Box<dyn E
         return Err(format!("the ranked scenario runs {}, not {}", scenario.dataset, dataset.name()).into());
     }
     let score = run(&dataset, submission.strategy, &scenario)?;
+    // With no lot finished, the means are not numbers, which an entry cannot hold.
+    if score.cycle_time_days.is_nan() {
+        return Ok(refusal("No lot finished in the scored weeks: the fab stopped under this strategy."));
+    }
     let scored = Entry {
         name: submission.name,
         author: issue.author.login,
@@ -94,16 +98,25 @@ fn enter(entry: &Path, leaderboard: &Path) -> Result<String, Box<dyn Error>> {
         return Err("the leaderboard was ranked on another scenario".into());
     }
     let result = result_in_words(&entry);
+    let clogs = if board.scenario.flows(&entry) {
+        String::new()
+    } else {
+        format!(
+            "\n\nThe mean cycle time is over the limit of {:.2} days, 1.2 times that of the SMT2020 rules: \
+             the fab clogs. It ranks after every strategy that keeps the fab flowing.",
+            board.scenario.cycle_time_limit_days
+        )
+    };
     let placement = board.enter(entry);
     std::fs::write(leaderboard, serde_json::to_string_pretty(&board)? + "\n")?;
     Ok(match placement {
         Placement::Ranked(rank) => format!(
-            "Ranked **#{rank}** of {}: {result}.\n\nThe ranking on the site shows it within a few minutes.\n",
+            "Ranked **#{rank}** of {}: {result}.{clogs}\n\nThe ranking on the site shows it within a few minutes.\n",
             board.entries.len()
         ),
-        Placement::Kept(rank) => {
-            format!("This strategy scored {result}.\n\nYour strategy at **#{rank}** scores at least as well, so it stays.\n")
-        }
+        Placement::Kept(rank) => format!(
+            "This strategy scored {result}.{clogs}\n\nYour strategy at **#{rank}** ranks at least as well, so it stays.\n"
+        ),
     })
 }
 
@@ -172,5 +185,22 @@ mod tests {
              Fix it in the editor on the site and submit it again, or edit this issue.\n"
         );
         assert!(refusal("a ```` b").contains("`````text\na ```` b\n`````"));
+    }
+
+    /// Runs the SMT2020 rules on the ranked scenario, from the folder
+    /// `SMT2020_DATA` names (by default `data/SMT2020`), as the data tests of
+    /// smt2020 do.
+    #[test]
+    #[ignore = "needs the SMT2020 data and about two minutes"]
+    fn the_cycle_time_limit_is_a_fifth_over_the_rules() {
+        let root = std::env::var_os("SMT2020_DATA").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/SMT2020"),
+            std::path::PathBuf::from,
+        );
+        let dataset = Dataset::load(root.join("AutoSched/dataset 1")).unwrap();
+        let scenario = Scenario::ranked();
+        let no_keys = Strategy::from_json(r#"{ "nodes": [], "keys": [] }"#).unwrap();
+        let rules = run(&dataset, no_keys, &scenario).unwrap();
+        assert_eq!((1.2 * rules.cycle_time_days * 100.0).round() / 100.0, scenario.cycle_time_limit_days);
     }
 }

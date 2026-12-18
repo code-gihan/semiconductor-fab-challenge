@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 /// The run every strategy is ranked on.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scenario {
     /// The name of the SMT2020 model.
@@ -15,13 +15,44 @@ pub struct Scenario {
     pub days: i64,
     pub warmup_days: i64,
     pub seed: u64,
+    /// The longest mean cycle time of a fab that keeps flowing. Over it, lots
+    /// pile up faster than the fab finishes them.
+    pub cycle_time_limit_days: f64,
 }
 
 impl Scenario {
     /// Dataset 1 (high volume, low mix) over the SMT2020 horizon in whole
-    /// weeks: a year of warm-up, then three years measured.
+    /// weeks: a year of warm-up, then three years measured. The cycle time
+    /// limit is 1.2 times the 41.935 days of the SMT2020 rules on it.
     pub fn ranked() -> Scenario {
-        Scenario { dataset: "HVLM_Model".to_owned(), days: 208 * 7, warmup_days: 52 * 7, seed: 1 }
+        Scenario {
+            dataset: "HVLM_Model".to_owned(),
+            days: 208 * 7,
+            warmup_days: 52 * 7,
+            seed: 1,
+            cycle_time_limit_days: 50.32,
+        }
+    }
+
+    /// Whether the fab kept flowing under the entry's strategy.
+    pub fn flows(&self, entry: &Entry) -> bool {
+        entry.cycle_time_days <= self.cycle_time_limit_days
+    }
+
+    /// Strategies that keep the fab flowing first, by fewer queue time
+    /// violations, then by the shorter mean cycle time. The others follow by
+    /// the shorter mean cycle time, the nearest to flowing first, then by fewer
+    /// violations. Ties go to the earlier submission.
+    fn order(&self, a: &Entry, b: &Entry) -> Ordering {
+        let violations = a.queue_time_violated_percent.total_cmp(&b.queue_time_violated_percent);
+        let cycle_time = a.cycle_time_days.total_cmp(&b.cycle_time_days);
+        let score = match (self.flows(a), self.flows(b)) {
+            (true, true) => violations.then(cycle_time),
+            (false, false) => cycle_time.then(violations),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+        };
+        score.then_with(|| a.submitted.cmp(&b.submitted))
     }
 }
 
@@ -44,17 +75,6 @@ pub struct Entry {
     pub on_time_percent: f64,
     /// The strategy as submitted, for anyone to open in the editor.
     pub strategy: serde_json::Value,
-}
-
-impl Entry {
-    /// Fewer queue time violations first, then the shorter mean cycle time,
-    /// then the earlier submission.
-    fn order(&self, other: &Entry) -> Ordering {
-        self.queue_time_violated_percent
-            .total_cmp(&other.queue_time_violated_percent)
-            .then(self.cycle_time_days.total_cmp(&other.cycle_time_days))
-            .then_with(|| self.submitted.cmp(&other.submitted))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,12 +102,12 @@ impl Leaderboard {
     /// at least as well.
     pub fn enter(&mut self, entry: Entry) -> Placement {
         if let Some(at) = self.entries.iter().position(|kept| kept.author == entry.author) {
-            if self.entries[at].order(&entry).is_le() {
+            if self.scenario.order(&self.entries[at], &entry).is_le() {
                 return Placement::Kept(at + 1);
             }
             self.entries.remove(at);
         }
-        let at = self.entries.partition_point(|ranked| ranked.order(&entry).is_le());
+        let at = self.entries.partition_point(|ranked| self.scenario.order(ranked, &entry).is_le());
         self.entries.insert(at, entry);
         Placement::Ranked(at + 1)
     }
@@ -126,6 +146,17 @@ mod tests {
     }
 
     #[test]
+    fn ranks_a_fab_that_clogs_after_every_one_that_flows() {
+        let mut board = Leaderboard::new(Scenario::ranked());
+        board.enter(entry("a", 12.0, 50.32, "2026-12-18T10:00:00Z"));
+        board.enter(entry("b", 3.0, 196.0, "2026-12-18T10:00:00Z"));
+        board.enter(entry("c", 9.0, 76.0, "2026-12-18T10:00:00Z"));
+        assert_eq!(board.enter(entry("d", 1.0, 50.33, "2026-12-18T10:00:00Z")), Placement::Ranked(2));
+        assert_eq!(board.enter(entry("e", 16.0, 41.9, "2026-12-18T10:00:00Z")), Placement::Ranked(2));
+        assert_eq!(authors(&board), ["a", "e", "d", "c", "b"]);
+    }
+
+    #[test]
     fn keeps_each_authors_best() {
         let mut board = Leaderboard::new(Scenario::ranked());
         board.enter(entry("a", 12.0, 40.0, "2026-12-18T10:00:00Z"));
@@ -134,6 +165,8 @@ mod tests {
         assert_eq!(board.enter(entry("a", 10.0, 40.0, "2026-12-18T12:00:00Z")), Placement::Ranked(1));
         assert_eq!(authors(&board), ["a", "b"]);
         assert_eq!(board.entries[0].queue_time_violated_percent, 10.0);
+        // Fewer violations do not make up for a fab that clogs.
+        assert_eq!(board.enter(entry("a", 1.0, 60.0, "2026-12-18T13:00:00Z")), Placement::Kept(1));
     }
 
     #[test]
@@ -141,7 +174,9 @@ mod tests {
         let mut board = Leaderboard::new(Scenario::ranked());
         board.enter(entry("a", 12.5, 40.25, "2026-12-18T10:00:00Z"));
         let json = serde_json::to_string(&board).unwrap();
-        assert!(json.starts_with(r#"{"scenario":{"dataset":"HVLM_Model","days":1456,"warmupDays":364,"seed":1}"#));
+        assert!(json.starts_with(
+            r#"{"scenario":{"dataset":"HVLM_Model","days":1456,"warmupDays":364,"seed":1,"cycleTimeLimitDays":50.32}"#
+        ));
         assert!(json.contains(r#""queueTimeViolatedPercent":12.5"#));
         assert_eq!(serde_json::from_str::<Leaderboard>(&json).unwrap(), board);
     }

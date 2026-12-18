@@ -12,8 +12,10 @@
   color: var(--muted);
 }
 
+/* One track as wide as the section: the text wraps in it, and a wider table scrolls. */
 .board {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
   overflow-x: auto;
 }
@@ -24,6 +26,14 @@
 }
 
 .board .text {
+  text-align: left;
+}
+
+.board .clogged {
+  padding-top: 1.25rem;
+  background: var(--bg);
+  color: var(--muted);
+  font-weight: 400;
   text-align: left;
 }
 

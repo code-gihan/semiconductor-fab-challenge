@@ -64,10 +64,15 @@ export function selectionOf(key: dia.Cell.ID): Selection {
   return text === 'input' || text === 'output' ? { kind: text } : { kind: 'component', id: text.slice('component:'.length) }
 }
 
+// Wires run beneath the parts, so that a wire passing a part never covers one of its dots.
+const PART_LAYER = 1
+const WIRE_LAYER = 0
+
 const node = (type: string) =>
   dia.Element.define(
     `strategy.${type}`,
     {
+      z: PART_LAYER,
       attrs: {
         body: { width: 'calc(w)', height: 'calc(h)' },
         title: { x: 12, y: 16, textVerticalAnchor: 'middle' },
@@ -87,7 +92,7 @@ const Node = { input: node('Input'), output: node('Output'), component: node('Co
 
 const Wire = dia.Link.define(
   'strategy.Wire',
-  { attrs: { wrapper: { connection: true }, line: { connection: true } } },
+  { z: WIRE_LAYER, attrs: { wrapper: { connection: true }, line: { connection: true } } },
   {
     markup: [
       { tagName: 'path', selector: 'wrapper', className: 'wire-wrapper' },

@@ -38,7 +38,7 @@ const stages: Stage[] = [
   },
   {
     name: 'Last, see where it ranks',
-    text: 'Fewer queue-time violations first, shorter cycle time second.',
+    text: 'A fab that keeps flowing first, then fewer queue-time violations, then shorter cycle time.',
     tone: 'light',
     picture: <Leaderboard />,
   },

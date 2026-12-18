@@ -190,16 +190,21 @@ export function RankKeys() {
     <div className={styles.ui} data-ui aria-hidden="true">
       <div className={styles.bar}>
         <span>Leaderboard order</span>
-        <span>Lower is better</span>
+        <span>In this order</span>
       </div>
       <div className={styles.keys}>
         <div className={styles.key}>
           <b>1</b>
+          <strong>The fab keeps flowing</strong>
+          <span>required</span>
+        </div>
+        <div className={styles.key}>
+          <b>2</b>
           <strong>Queue-time violations</strong>
           <span>fewest first</span>
         </div>
         <div className={styles.key}>
-          <b>2</b>
+          <b>3</b>
           <strong>Mean cycle time</strong>
           <span>then shortest</span>
         </div>

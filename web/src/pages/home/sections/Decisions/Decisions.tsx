@@ -48,7 +48,7 @@ const decisions: Decision[] = [
   },
   {
     title: 'Two scores',
-    text: 'Strategies are ranked by queue-time violations first, then by mean cycle time.',
+    text: 'A strategy has to keep the fab flowing. Then it is ranked by queue-time violations, then by mean cycle time.',
     Fragment: RankKeys,
   },
 ]
