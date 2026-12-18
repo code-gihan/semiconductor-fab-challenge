@@ -3,8 +3,14 @@
     "dataset": "HVLM_Model",
     "days": 1456,
     "warmupDays": 364,
-    "seed": 1,
-    "cycleTimeLimitDays": 50.32
+    "seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "cycleTimeLimitDays": 49.52
   },
   "entries": []
 }
