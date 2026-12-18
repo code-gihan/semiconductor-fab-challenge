@@ -90,7 +90,8 @@ cargo run --release -p smt2020 --example run -- "<AutoSched model folder>" <days
 `report(Report::…)` gives the fab, product, priority, tool group, area, tool, queue-time and
 step flow-factor reports as tables. `Config::ranks` replaces every tool group's lot ranking with
 one list of criteria (`priority`, `least_setup`, `fifo`, `critical_ratio`,
-`queue_time_critical_ratio`, `queue_time_slack`), applied in order.
+`queue_time_critical_ratio`, `queue_time_slack`), applied in order. `Config::strategy` replaces it
+with a strategy built from components instead ([`strategy.md`](strategy.md)).
 
 ### Tests
 
@@ -145,7 +146,7 @@ example, Chrome the WebAssembly build in a worker:
 ## In the browser
 
 `sim-wasm` exports `FabDataset.load(name, read)` and `runFab(dataset, days, warmupDays, seed,
-ranks, onWeek)`. The worker ([`web/src/engine/fab.worker.ts`](../web/src/engine/fab.worker.ts)):
+strategy, onWeek)`, where `strategy` is the strategy's JSON. The worker ([`web/src/engine/fab.worker.ts`](../web/src/engine/fab.worker.ts)):
 
 - reads the files of the model folder the visitor chooses with `FileReaderSync`, file by file as
   the parser asks for them; nothing is uploaded;
@@ -164,8 +165,10 @@ above.
 ### End-to-end tests
 
 [`web/e2e`](../web/e2e) holds Playwright tests that drive the site in the installed Chrome. They
-cover the first screen, the engine benchmark, the strategy choice, runs that repeat their results,
-refused folders, and a run on each of the four datasets.
+cover the first screen, the engine benchmark, the strategy editor (templates, the inspector, wiring
+on the canvas, refused loops), submitting and opening ranked strategies, the ranking read from the
+repository, runs that repeat their results, refused folders, and a run on each of the four
+datasets.
 
 ```sh
 cd web

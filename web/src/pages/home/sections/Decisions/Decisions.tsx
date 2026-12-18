@@ -48,7 +48,7 @@ const decisions: Decision[] = [
   },
   {
     title: 'Two scores',
-    text: 'Runs are ranked by queue-time violations first, then by OHT load.',
+    text: 'Strategies are ranked by queue-time violations first, then by mean cycle time.',
     Fragment: RankKeys,
   },
 ]

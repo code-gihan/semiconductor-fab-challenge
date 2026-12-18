@@ -1,0 +1,19 @@
+name: Strategy
+description: Enter a dispatching strategy in the ranking.
+title: "Strategy: "
+labels: [strategy]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Build a strategy in the editor on the site and press **Submit** there: it fills in this form.
+        A GitHub Action runs the strategy on the ranked scenario, answers in this issue within a few
+        minutes and enters it in the ranking. Editing the strategy here ranks it again.
+  - type: textarea
+    id: strategy
+    attributes:
+      label: Strategy
+      description: The strategy's JSON, as the editor writes it (docs/strategy.md).
+      render: json
+    validations:
+      required: true

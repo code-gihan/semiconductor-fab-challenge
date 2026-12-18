@@ -7,32 +7,12 @@ import { riseIn } from '../../../../effects/motion'
 import { useAnimeScope } from '../../../../effects/useAnimeScope'
 import type { FabResult, FabWeek } from '../../../../engine/fabMessages'
 import { useFabWorker } from '../../../../engine/useFabWorker'
+import { orderInWords } from '../../../../strategy/parts'
+import type { Strategy } from '../../../../strategy/strategy'
 import styles from './FabLab.module.css'
 import { WipChart } from './WipChart'
 
 const WEEK_OPTIONS = [4, 13, 26, 52]
-
-/**
- * The strategies to try, each a lot ranking every tool group applies, until the logic editor lets
- * visitors build their own.
- */
-const STRATEGIES: { name: string; description: string; ranks: string[] | null }[] = [
-  {
-    name: 'SMT2020 rules',
-    description: 'Each tool group picks lots by the rules the dataset gives it.',
-    ranks: null,
-  },
-  {
-    name: 'Critical ratio',
-    description: 'Hot lots first, then the lot with the least time to its due date for the work it has left.',
-    ranks: ['priority', 'critical_ratio'],
-  },
-  {
-    name: 'Queue-time critical ratio',
-    description: 'Hot lots first, then the least setup, then the lots closest to breaking a queue time.',
-    ranks: ['priority', 'least_setup', 'queue_time_critical_ratio', 'critical_ratio'],
-  },
-]
 
 const BOTTLENECKS = 5
 
@@ -47,13 +27,13 @@ function bottlenecks({ toolGroups }: FabResult) {
 }
 
 /**
- * The SMT2020 fab, built on des-engine as DEVS models and compiled to WebAssembly, runs on a model
- * folder the visitor chooses. Each week appears as it is simulated; the reports follow the run.
+ * The SMT2020 fab, built on des-engine as DEVS models and compiled to WebAssembly, runs the
+ * visitor's strategy on a model folder they choose. Each week appears as it is simulated; the
+ * reports follow the run.
  */
-export function FabLab() {
+export function FabLab({ strategy }: { strategy: Strategy }) {
   const { ready, dataset, loading, running, weeks, result, error, load, run } = useFabWorker()
   const [weekCount, setWeekCount] = useState(13)
-  const [strategy, setStrategy] = useState(0)
   const [seed, setSeed] = useState(1)
 
   const busy = loading || running !== undefined
@@ -73,7 +53,7 @@ export function FabLab() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    run({ weeks: weekCount, seed, ranks: STRATEGIES[strategy].ranks })
+    run({ weeks: weekCount, seed, strategy: JSON.stringify(strategy) })
   }
 
   // Said once as a run starts and once as it ends: the weeks in between are on the button.
@@ -92,29 +72,14 @@ export function FabLab() {
         <h2 id="fab-title">Run the fab</h2>
         <p className={lab.intro} data-intro>
           The SMT2020 fab, its tools, lots and routes as DEVS models on des-engine, runs here in
-          WebAssembly. Pick a strategy for how tool groups choose their next lot, run it on a model
-          folder from the SMT2020 data, and see what it does to the queue times.
+          WebAssembly. Run your strategy on a model folder from the SMT2020 data and see what it does
+          to the queue times.
         </p>
 
         <form className={lab.panel} onSubmit={submit} data-panel>
-          <div className={styles.strategy} role="radiogroup" aria-labelledby="fab-strategy">
-            <h3 id="fab-strategy">Your strategy</h3>
-            {STRATEGIES.map(({ name, description }, i) => (
-              <label key={name} className={styles.choice}>
-                <input
-                  type="radio"
-                  name="strategy"
-                  value={i}
-                  checked={strategy === i}
-                  disabled={busy}
-                  onChange={() => setStrategy(i)}
-                  aria-labelledby={`fab-strategy-${i}`}
-                  aria-describedby={`fab-strategy-${i}-description`}
-                />
-                <strong id={`fab-strategy-${i}`}>{name}</strong>
-                <span id={`fab-strategy-${i}-description`}>{description}</span>
-              </label>
-            ))}
+          <div className={styles.strategy}>
+            <h3>Your strategy: {strategy.name || 'Unnamed'}</h3>
+            <p className={styles.order}>{orderInWords(strategy)}</p>
           </div>
 
           <div className={lab.readout}>
@@ -152,7 +117,7 @@ export function FabLab() {
             {weeks.length > 0 && (
               <details className={styles.weeks}>
                 <summary>Every week</summary>
-                <table className={styles.table}>
+                <table className={lab.table}>
                   <thead>
                     <tr>
                       <th scope="col">Week</th>
@@ -249,7 +214,7 @@ export function FabLab() {
           <div className={styles.reports}>
             <div>
               <h3>Queue times by product</h3>
-              <table className={styles.table}>
+              <table className={lab.table}>
                 <thead>
                   <tr>
                     <th scope="col">Product</th>
@@ -272,7 +237,7 @@ export function FabLab() {
             </div>
             <div>
               <h3>Longest queues</h3>
-              <table className={styles.table}>
+              <table className={lab.table}>
                 <thead>
                   <tr>
                     <th scope="col">Tool group</th>

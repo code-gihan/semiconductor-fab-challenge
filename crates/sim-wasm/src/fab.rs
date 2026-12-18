@@ -1,9 +1,7 @@
 //! The SMT2020 fab: load a dataset, run it, read its reports.
 
-use std::str::FromStr;
-
 use js_sys::{Array, Float64Array, Function, Object, Reflect, Uint8Array};
-use smt2020::{Column, Config, Dataset, Rank, Report, SimTime, Simulation, Table, Week};
+use smt2020::{Column, Config, Dataset, Report, SimTime, Simulation, Strategy, Table, Week};
 use wasm_bindgen::prelude::*;
 
 /// An SMT2020 dataset, held in WebAssembly memory until freed.
@@ -54,9 +52,8 @@ impl FabDataset {
 }
 
 /// Runs `dataset` for `days` simulated days, with statistics counting after `warmupDays` and every
-/// random stream seeded from `seed`. `ranks` names the lot ranking every tool group applies instead
-/// of the dataset's (`priority`, `least_setup`, `fifo`, `critical_ratio`,
-/// `queue_time_critical_ratio`), or is `undefined`.
+/// random stream seeded from `seed`. `strategy` is the JSON of the strategy every tool group ranks
+/// its lots by (`docs/strategy.md`); one without keys leaves each tool group its dataset rule.
 ///
 /// `onWeek(week)` sees the fab at the end of every simulated week after the warm-up, as
 /// `{ day, wip, released, completed, queueTimes, queueTimeViolations }`: the lots in the fab, and
@@ -71,18 +68,14 @@ pub fn run_fab(
     days: u32,
     warmup_days: u32,
     seed: u32,
-    ranks: Option<Vec<String>>,
+    strategy: &str,
     on_week: Function,
 ) -> Result<Object, JsError> {
-    let ranks = ranks
-        .map(|names| names.iter().map(|name| Rank::from_str(name)).collect::<Result<Vec<_>, _>>())
-        .transpose()
-        .map_err(js_error)?;
     let config = Config {
         seed: u64::from(seed),
         warmup: SimTime::from_days(i64::from(warmup_days)),
-        ranks,
-        flow_factors: None,
+        strategy: Some(Strategy::from_json(strategy).map_err(js_error)?),
+        ..Config::default()
     };
     let simulation = Simulation::new(&dataset.0, &config, move |week| {
         let _ = on_week.call1(&JsValue::NULL, &week_to_js(week));

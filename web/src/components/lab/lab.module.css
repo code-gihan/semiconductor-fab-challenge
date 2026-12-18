@@ -6,8 +6,10 @@
   padding: var(--section-gap) var(--margin) 0;
 }
 
+/* One track as wide as the column: what is wider, such as a canvas or a table, scrolls inside it. */
 .column {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
   max-width: 760px;
   margin: 0 auto;
@@ -15,6 +17,11 @@
 
 .column h2 {
   font-size: var(--step-head);
+}
+
+/* For a section whose panel needs the page's width: the strategy editor, the ranking. */
+.wide {
+  max-width: 1400px;
 }
 
 .intro {
@@ -110,6 +117,33 @@
 
 .error {
   color: #ff8a80;
+}
+
+/* A report as a table: the first column names the row, the others are figures. */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--step-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+  padding: 0.5rem 0.75rem;
+  text-align: right;
+}
+
+.table th:first-child {
+  text-align: left;
+}
+
+.table thead th {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.table tbody tr:nth-child(odd) {
+  background: var(--surface);
 }
 
 @media (min-width: 760px) {

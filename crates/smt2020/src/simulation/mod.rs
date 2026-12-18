@@ -11,6 +11,7 @@ use devs::{Finished, Network, Observer, Simulator};
 
 use crate::dataset::{Dataset, ProductId, Rank};
 use crate::error::{Error, Result};
+use crate::strategy::Strategy;
 use crate::model::{
     self, Equipment, FabData, FabMessage, FlowFactors, LotStatistics, Mes, QueueIntegral, QueueTimeStatistics,
     StepStatistics, ToolGroup, ToolStatistics, Transducer,
@@ -28,6 +29,9 @@ pub struct Config {
     /// dataset's, e.g. the CQT study's `[Priority, LeastSetup,
     /// QueueTimeCriticalRatio, CriticalRatio]`.
     pub ranks: Option<Vec<Rank>>,
+    /// A strategy every tool group ranks its lots by instead of the
+    /// dataset's criteria; one without keys leaves them. Not with `ranks`.
+    pub strategy: Option<Strategy>,
     /// Local flow factors for [`Rank::QueueTimeSlack`]: a table with the
     /// columns `product`, `step` and `flow_factor`, as the
     /// [`Report::StepFlowFactors`] of a previous run gives them.
@@ -36,7 +40,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { seed: 1, warmup: SimTime::ZERO, ranks: None, flow_factors: None }
+        Config { seed: 1, warmup: SimTime::ZERO, ranks: None, strategy: None, flow_factors: None }
     }
 }
 
@@ -107,6 +111,10 @@ impl Simulation {
         {
             return Err(Error::new("ranks must be distinct and not empty"));
         }
+        let strategy = config.strategy.as_ref().filter(|strategy| !strategy.is_empty());
+        if ranks.is_some() && strategy.is_some() {
+            return Err(Error::new("a run ranks lots by ranks or by a strategy, not both"));
+        }
         let flow_factors = config.flow_factors.as_ref().map(flow_factors).transpose()?;
         if ranks.is_some_and(|ranks| ranks.contains(&Rank::QueueTimeSlack)) && flow_factors.is_none() {
             return Err(Error::new("ranking by queue time slack needs flow factors"));
@@ -114,7 +122,7 @@ impl Simulation {
         if config.warmup < SimTime::ZERO {
             return Err(Error::new("the warm-up cannot be negative"));
         }
-        let data = Arc::new(FabData::new(dataset, ranks, flow_factors.as_ref()));
+        let data = Arc::new(FabData::new(dataset, ranks, strategy, flow_factors.as_ref()));
         let progress = Progress { baseline: None, weeks: Vec::new(), on_week: Box::new(on_week) };
         // The pending events, one per scheduled model, are few, and most are due
         // at once (`ta = 0`): the sorted list inserts them at its front.

@@ -17,7 +17,7 @@ interface Stage {
 const stages: Stage[] = [
   {
     name: 'First, draw a rule',
-    text: 'Link conditions and sorts on a canvas. No code, nothing to install.',
+    text: 'Wire measures of a lot through components into a start order. No code, nothing to install.',
     tone: 'accent',
     picture: <DecisionNode />,
   },
@@ -38,7 +38,7 @@ const stages: Stage[] = [
   },
   {
     name: 'Last, see where it ranks',
-    text: 'Fewer queue-time violations first, lighter OHT load second.',
+    text: 'Fewer queue-time violations first, shorter cycle time second.',
     tone: 'light',
     picture: <Leaderboard />,
   },

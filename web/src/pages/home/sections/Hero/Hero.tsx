@@ -8,8 +8,9 @@ import styles from './Hero.module.css'
 
 const links = [
   { href: `#${anchors.decisions}`, label: 'What you decide' },
-  { href: `#${anchors.stages}`, label: 'How it works' },
+  { href: `#${anchors.strategy}`, label: 'Build a strategy' },
   { href: `#${anchors.fab}`, label: 'Run the fab' },
+  { href: `#${anchors.ranking}`, label: 'Ranking' },
   { href: `#${anchors.sources}`, label: 'Sources' },
   { href: site.repository, label: 'GitHub' },
 ]
@@ -40,13 +41,13 @@ export function Hero() {
         <h1 data-part>{site.name}</h1>
         <p className={styles.lead} data-part>
           Write fab dispatching rules as flowcharts, simulate them in your browser, and rank them by
-          queue-time violations and OHT load.
+          queue-time violations.
         </p>
         <p className={styles.status} data-part>
-          In development. The simulation engine already runs further down this page.
+          Production runs and is ranked now; OHT transport and its load come next.
         </p>
-        <a className={`button button-accent ${styles.action}`} href={`#${anchors.engine}`} data-part>
-          Run the engine
+        <a className={`button button-accent ${styles.action}`} href={`#${anchors.strategy}`} data-part>
+          Build a strategy
         </a>
       </div>
 

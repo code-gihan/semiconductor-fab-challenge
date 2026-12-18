@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/des-engine", "crates/devs", "crates/smt2020", "crates/sim-wasm"]
+members = ["crates/des-engine", "crates/devs", "crates/smt2020", "crates/sim-wasm", "crates/ranking"]
 
 # Speed first: the engine runs the simulations in the browser.
 [profile.release]

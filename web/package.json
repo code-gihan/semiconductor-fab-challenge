@@ -12,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@joint/core": "^4.3.5",
     "animejs": "^5.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

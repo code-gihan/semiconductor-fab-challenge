@@ -1,0 +1,57 @@
+/* The ranking section's own parts; the table comes from components/lab. */
+.submit {
+  display: grid;
+  gap: 1rem;
+  align-items: center;
+  padding: var(--pad);
+  background: var(--surface);
+}
+
+.submit p {
+  max-width: 56ch;
+  color: var(--muted);
+}
+
+.board {
+  display: grid;
+  gap: 1.25rem;
+  overflow-x: auto;
+}
+
+.scenario {
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+.board .text {
+  text-align: left;
+}
+
+.open {
+  min-height: 40px;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: var(--step-small);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.open:hover {
+  background: var(--steel);
+}
+
+.open:active {
+  transform: scale(0.97);
+}
+
+@media (min-width: 760px) {
+  .submit {
+    grid-template-columns: auto 1fr;
+    gap: 1.5rem;
+  }
+}

@@ -78,7 +78,7 @@ impl Observer<FabMessage> for Unobserved {
 type Run = Finished<FabMessage, Unobserved>;
 
 fn simulate(dataset: &Dataset, until: SimTime) -> Run {
-    let data = Arc::new(FabData::new(dataset, None, None));
+    let data = Arc::new(FabData::new(dataset, None, None, None));
     Simulator::new(fab(&data, 7), EventList::new(), Unobserved).run(until, SimTime::ZERO)
 }
 
@@ -418,15 +418,18 @@ fn rework_repeats_steps_and_sampling_skips_them() {
 mod ranking {
     use super::*;
 
-    fn data(ranks: &[Rank]) -> FabData {
-        let dataset = model(&[
+    fn dataset() -> Dataset {
+        model(&[
             ("tool.txt", &format!("{TOOL_HEADER}\nG,G,rule_HotLotFIRST,rank_FIFO,,,,,,,,1,A,Fab,")),
             (
                 "route.txt",
                 "ROUTE,STEP,STNFAM,PTIME,PTUNITS,PTPER,STEP_CQT,CQT\nr,1,G,60,min,per_lot,3,10\nr,2,G,60,min,per_lot,,\nr,3,G,60,min,per_lot,,\nr,4,G,60,min,per_lot,,",
             ),
-        ]);
-        FabData::new(&dataset, Some(ranks), Some(&FlowFactors::new()))
+        ])
+    }
+
+    fn data(ranks: &[Rank]) -> FabData {
+        FabData::new(&dataset(), Some(ranks), None, Some(&FlowFactors::new()))
     }
 
     fn waiting(seq: u64, due: SimTime, opened: Option<SimTime>) -> Waiting {
@@ -453,10 +456,54 @@ mod ranking {
         Waiting { lot, seq }
     }
 
+    fn select_by(data: &FabData, now: SimTime, queue: &[Waiting]) -> Option<Selection> {
+        Selector::new(data, 0, 0, Offer { setup: None, run: 0, idle: true }, now).select(queue)
+    }
+
     fn select(ranks: &[Rank], now: SimTime, queue: &[Waiting]) -> Option<Selection> {
-        let data = data(ranks);
-        let selector = Selector::new(&data, 0, 0, Offer { setup: None, run: 0, idle: true }, now);
-        selector.select(queue)
+        select_by(&data(ranks), now, queue)
+    }
+
+    fn select_by_strategy(json: &str, now: SimTime, queue: &[Waiting]) -> Option<Selection> {
+        let strategy = Strategy::from_json(json).unwrap();
+        select_by(&FabData::new(&dataset(), None, Some(&strategy), None), now, queue)
+    }
+
+    #[test]
+    fn strategy_keys_rank_like_the_criteria() {
+        // The critical ratio as components: due in 6 h or 4 h for 3 h of work.
+        let critical_ratio = r#"{
+            "nodes": [{ "id": "cr", "op": "divide", "in": [{ "lot": "due_hours" }, { "lot": "work_left_hours" }] }],
+            "keys": [{ "node": "cr" }]
+        }"#;
+        let queue = [waiting(1, SimTime::from_hours(6), None), waiting(2, SimTime::from_hours(4), None)];
+        assert_eq!(select_by_strategy(critical_ratio, SimTime::ZERO, &queue), Some(Selection::Lot(1)));
+
+        // The queue time critical ratio: 1 h left for 2 h of work against 1 h late; outside a segment last.
+        let queue_time_critical_ratio = r#"{
+            "nodes": [
+                { "id": "ratio", "op": "divide", "in": [{ "lot": "queue_time_left_hours" }, { "lot": "queue_time_work_hours" }] },
+                { "id": "late", "op": "multiply", "in": [{ "lot": "queue_time_left_hours" }, { "lot": "queue_time_work_hours" }] },
+                { "id": "qtcr", "op": "if", "compare": "greater",
+                  "in": [{ "lot": "queue_time_left_hours" }, { "value": 0 }, { "node": "ratio" }, { "node": "late" }] }
+            ],
+            "keys": [{ "node": "qtcr" }]
+        }"#;
+        let day = SimTime::from_days(1);
+        let queue = [waiting(1, day, None), waiting(2, day, Some(SimTime::from_hours(2))), waiting(3, day, Some(SimTime::ZERO))];
+        let now = SimTime::from_hours(11);
+        assert_eq!(select_by_strategy(queue_time_critical_ratio, now, &queue), Some(Selection::Lot(2)));
+        assert_eq!(select_by_strategy(queue_time_critical_ratio, now, &queue[..2]), Some(Selection::Lot(1)));
+    }
+
+    #[test]
+    fn strategy_ties_go_by_the_next_key_then_by_arrival() {
+        // Equal priority; the shortest wait first, so the lot that arrived last.
+        let queue = [waiting(1, SimTime::from_days(1), None), waiting(2, SimTime::from_days(1), None)];
+        let shortest_wait = r#"{ "nodes": [], "keys": [{ "lot": "priority" }, { "lot": "waiting_hours" }] }"#;
+        assert_eq!(select_by_strategy(shortest_wait, minutes(10), &queue), Some(Selection::Lot(1)));
+        let priority_only = r#"{ "nodes": [], "keys": [{ "lot": "priority" }] }"#;
+        assert_eq!(select_by_strategy(priority_only, minutes(10), &queue), Some(Selection::Lot(0)));
     }
 
     #[test]
@@ -500,7 +547,7 @@ mod ranking {
                 "ROUTE,STEP,STNFAM,PTIME,PTUNITS,PTPER,StepPercent\nr,1,G,60,min,per_lot,\nr,2,G,60,min,per_lot,50\nr,3,G,60,min,per_lot,50\nr,4,G,60,min,per_lot,0",
             ),
         ]);
-        let data = FabData::new(&dataset, None, None);
+        let data = FabData::new(&dataset, None, None, None);
         let lot = waiting(1, SimTime::from_days(1), None).lot;
         assert_eq!(data.remaining_raw_time(&lot, 4), minutes(90));
         assert_eq!(data.remaining_raw_time(&lot, 2), minutes(60));

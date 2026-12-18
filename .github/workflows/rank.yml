@@ -1,0 +1,86 @@
+# Ranks a strategy submitted through the "Strategy" issue form (.github/ISSUE_TEMPLATE/strategy.yml):
+# runs it on the ranked scenario, enters its score in leaderboard.json on the `leaderboard` branch,
+# which the site reads, and answers in the issue. See docs/strategy.md.
+name: Rank a strategy
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  rank:
+    if: contains(github.event.issue.labels.*.name, 'strategy')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          ref: leaderboard
+          path: leaderboard
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Build the ranking tool
+        run: cargo build --release --locked -p ranking
+
+      # The SMT2020 data is not in the repository: it comes from its publisher and is kept between
+      # runs. The key is the date the publisher last changed the file.
+      - name: Keep the SMT2020 data
+        id: data
+        uses: actions/cache@v6
+        with:
+          path: smt2020.zip
+          key: smt2020-2023-03-02
+
+      - name: Download the SMT2020 data
+        if: steps.data.outputs.cache-hit != 'true'
+        run: >-
+          curl --fail --location --silent --show-error --output smt2020.zip
+          https://p2schedgen.fernuni-hagen.de/fileadmin/ess/uploads_p2schedgen/SMT2020/SMT2020.zip
+
+      - name: Score the strategy
+        run: |
+          unzip -q -o smt2020.zip -d smt2020
+          dataset=$(find smt2020 -type d -path '*AutoSched/dataset 1' -print -quit)
+          gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json number,author,body,updatedAt > issue.json
+          target/release/ranking score "$dataset" issue.json entry.json > comment.md
+
+      # Another run may publish first: then the leaderboard is read again and the entry entered again.
+      - name: Enter it in the leaderboard
+        if: hashFiles('entry.json') != ''
+        working-directory: leaderboard
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin leaderboard
+            git reset --quiet --hard FETCH_HEAD
+            ../target/release/ranking enter ../entry.json leaderboard.json > ../comment.md
+            git add leaderboard.json
+            git diff --cached --quiet && exit 0
+            git commit --quiet --message "Rank #$ISSUE"
+            git push --quiet origin HEAD:leaderboard && exit 0
+          done
+          exit 1
+
+      - name: Answer the issue
+        run: |
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file comment.md
+          gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY"
+
+      - name: Say that the ranking failed
+        if: failure()
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "The ranking run failed before it could answer ($RUN). Editing the issue tries again."

@@ -1,0 +1,315 @@
+/*
+ * The strategy editor, a tool to work in (data-ui): quiet panels a step apart, controls in a row.
+ * The canvas's shapes come from strategy/canvas.ts; their colours come from here.
+ */
+.editor {
+  display: grid;
+  gap: 2px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem var(--pad);
+  background: var(--surface);
+}
+
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem var(--pad);
+  background: var(--surface);
+  font-size: var(--step-small);
+}
+
+.toolbar .group {
+  padding: 0;
+}
+
+.group > span,
+.name > span,
+.field > span:first-child {
+  color: var(--muted);
+}
+
+.group > span {
+  min-width: 4.5rem;
+}
+
+.tool,
+.quiet {
+  min-height: 40px;
+  padding: 0 0.875rem;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.tool {
+  background: var(--surface-2);
+}
+
+.tool:hover {
+  background: var(--steel);
+}
+
+.tool:active,
+.quiet:active {
+  transform: scale(0.97);
+}
+
+.tool:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.quiet {
+  background: none;
+  color: var(--muted);
+}
+
+.quiet:hover {
+  color: var(--ink);
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: var(--step-small);
+}
+
+.name input {
+  width: 18rem;
+}
+
+.name input,
+.field input,
+.field select,
+.rows select,
+.rows input {
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The canvas and the inspector: side by side where the canvas can still be drawn at full size. */
+.workspace {
+  display: grid;
+  gap: 2px;
+}
+
+.board {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+  padding: var(--pad);
+  background: var(--surface);
+}
+
+/* Narrower than the drawing's least width, the canvas scrolls sideways. */
+.canvas {
+  overflow-x: auto;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+.inspector {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 1rem;
+  padding: var(--pad);
+  background: var(--surface);
+}
+
+.inspector > * {
+  max-width: 100%;
+}
+
+.inspector h3 {
+  font-size: var(--step-lead);
+}
+
+.inspector p {
+  max-width: 60ch;
+}
+
+.field {
+  display: grid;
+  gap: 0.375rem;
+  width: 100%;
+  font-size: var(--step-small);
+}
+
+.problem {
+  color: #ff8a80;
+}
+
+.rows {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+}
+
+/* A row names an input or a key, says where it comes from, and holds its number or its removal. */
+.rows li {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface-2);
+  font-size: var(--step-small);
+}
+
+.rows li > :nth-child(3) {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.rows select,
+.rows input {
+  background: var(--steel);
+}
+
+.measures {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.measures dt {
+  font-weight: 600;
+}
+
+.measures dd {
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+@media (min-width: 1200px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+}
+
+/* The canvas. Its text is the site's; the input is light, the output amber, the parts between steel. */
+.canvas :global(svg) {
+  display: block;
+  font-family: var(--font-text);
+}
+
+.canvas :global(.body) {
+  fill: var(--steel);
+}
+
+.canvas :global(.joint-type-strategy-input .body) {
+  fill: var(--light);
+}
+
+.canvas :global(.joint-type-strategy-output .body) {
+  fill: var(--accent);
+}
+
+.canvas :global(.joint-type-strategy-component) {
+  cursor: move;
+}
+
+.canvas :global(.title) {
+  fill: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.canvas :global(.subtitle) {
+  fill: var(--muted);
+  font-size: 12px;
+}
+
+.canvas :global(.port-label) {
+  fill: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas :global(:is(.joint-type-strategy-input, .joint-type-strategy-output) :is(.title, .port-label)) {
+  fill: var(--light-ink);
+}
+
+.canvas :global(:is(.joint-type-strategy-input, .joint-type-strategy-output) .subtitle) {
+  fill: var(--light-muted);
+}
+
+.canvas :global(.port) {
+  stroke-width: 2;
+  cursor: crosshair;
+}
+
+.canvas :global(.port-out) {
+  fill: var(--accent);
+  stroke: var(--bg);
+}
+
+.canvas :global(.port-in) {
+  fill: var(--bg);
+  stroke: var(--muted);
+}
+
+.canvas :global(.port-in.available-magnet) {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+.canvas :global([data-selected='true'] > .body) {
+  stroke: var(--ink);
+  stroke-width: 3;
+}
+
+.canvas :global(.joint-type-strategy-input[data-selected='true'] > .body),
+.canvas :global(.joint-type-strategy-output[data-selected='true'] > .body) {
+  stroke: var(--muted);
+}
+
+.canvas :global(.wire) {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.canvas :global(.wire-wrapper) {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  cursor: pointer;
+}
+
+.canvas :global(.joint-link:hover .wire) {
+  stroke: var(--accent);
+}
+
+.canvas :global(.wire-cut) {
+  fill: var(--accent);
+}
+
+.canvas :global(.wire-cut-icon) {
+  stroke: var(--accent-ink);
+  stroke-width: 2;
+  pointer-events: none;
+}

@@ -4,9 +4,10 @@ use std::cmp::Ordering;
 
 use des_engine::SimTime;
 
-use super::FabData;
+use super::{FabData, Ranking};
 use crate::dataset::{BatchCriterion, Rank, Rule, SetupId};
 use crate::lot::Lot;
+use crate::strategy::{Keys, Measure, compare_keys};
 
 /// What a tool offers to its tool group: it can start one more job, and a job
 /// assigned now finds `setup` on the tool, which has run `run` lots with that
@@ -24,6 +25,14 @@ pub(crate) struct Offer {
 pub(crate) struct Waiting {
     pub lot: Lot,
     pub seq: u64,
+}
+
+/// An eligible lot with its place in the queue and, under a strategy, its
+/// keys, evaluated once per selection.
+struct Candidate<'q> {
+    index: usize,
+    waiting: &'q Waiting,
+    keys: Keys,
 }
 
 /// The lots a tool takes, as positions in the queue.
@@ -70,13 +79,17 @@ impl<'a> Selector<'a> {
     /// that reaches the minimum batch size.
     pub fn select(&self, queue: &[Waiting]) -> Option<Selection> {
         let spec = &self.data.dataset.tool_groups[self.group];
-        let candidates = queue.iter().enumerate().filter(|(_, waiting)| self.eligible(&waiting.lot));
+        let candidates = queue
+            .iter()
+            .enumerate()
+            .filter(|(_, waiting)| self.eligible(&waiting.lot))
+            .map(|(index, waiting)| Candidate { index, waiting, keys: self.keys(&waiting.lot) });
         if spec.batching.is_empty() {
-            let (index, _) = candidates.min_by(|(_, a), (_, b)| self.compare(a, b))?;
-            return Some(Selection::Lot(index));
+            let best = candidates.min_by(|a, b| self.compare(a, b))?;
+            return Some(Selection::Lot(best.index));
         }
-        let mut ranked: Vec<(usize, &Waiting)> = candidates.collect();
-        ranked.sort_by(|(_, a), (_, b)| self.compare(a, b));
+        let mut ranked: Vec<Candidate> = candidates.collect();
+        ranked.sort_by(|a, b| self.compare(a, b));
         self.batch(&ranked, &spec.batching)
     }
 
@@ -84,34 +97,67 @@ impl<'a> Selector<'a> {
         self.data.setup_time(self.offer.setup, self.data.step(lot)).is_none()
     }
 
-    /// Lexicographic comparison by the tool group's ranking criteria, then by
-    /// arrival. A criterion is evaluated only while the earlier ones tie.
-    fn compare(&self, a: &Waiting, b: &Waiting) -> Ordering {
-        self.data.ranks[self.group]
-            .iter()
-            .map(|&rank| self.value(rank, &a.lot).cmp(&self.value(rank, &b.lot)))
-            .find(|ordering| ordering.is_ne())
-            .unwrap_or(Ordering::Equal)
-            .then(a.seq.cmp(&b.seq))
+    /// Lexicographic comparison by the strategy's keys or the tool group's
+    /// ranking criteria, then by arrival. A criterion is evaluated only while
+    /// the earlier ones tie.
+    fn compare(&self, a: &Candidate, b: &Candidate) -> Ordering {
+        let (lot_a, lot_b) = (&a.waiting.lot, &b.waiting.lot);
+        match &self.data.ranking {
+            Ranking::Strategy(_) => compare_keys(&a.keys, &b.keys),
+            Ranking::Criteria(ranks) => ranks[self.group]
+                .iter()
+                .map(|&rank| self.value(rank, lot_a).cmp(&self.value(rank, lot_b)))
+                .find(|ordering| ordering.is_ne())
+                .unwrap_or(Ordering::Equal),
+        }
+        .then(a.waiting.seq.cmp(&b.waiting.seq))
+    }
+
+    /// The keys of `lot` under the strategy; unused under ranking criteria.
+    fn keys(&self, lot: &Lot) -> Keys {
+        match &self.data.ranking {
+            Ranking::Strategy(strategy) => strategy.keys(|measure| self.measure(measure, lot)),
+            Ranking::Criteria(_) => Keys::default(),
+        }
+    }
+
+    /// The value of `lot` for one measure a strategy reads; times in hours.
+    fn measure(&self, measure: Measure, lot: &Lot) -> f64 {
+        // Exact below 2^53 ms (285,000 years); the division rounds the same everywhere.
+        let hours = |time: SimTime| time.as_milliseconds() as f64 / 3_600_000.0;
+        match measure {
+            Measure::Priority => f64::from(lot.priority),
+            Measure::Wafers => f64::from(lot.wafers),
+            Measure::WaitingHours => hours(self.now - lot.arrived),
+            Measure::SetupHours => hours(self.setup_time(lot)),
+            Measure::ProcessHours => hours(self.data.step_raw_time(lot)),
+            Measure::WorkLeftHours => hours(self.data.remaining_raw_time(lot, self.data.step_count(lot))),
+            Measure::DueHours => hours(lot.due - self.now),
+            Measure::InQueueTime => f64::from(u8::from(lot.queue_time.is_some())),
+            Measure::QueueTimeLeftHours => lot.queue_time.map_or(f64::INFINITY, |window| hours(window.deadline() - self.now)),
+            Measure::QueueTimeWorkHours => lot
+                .queue_time
+                .map_or(0.0, |window| hours(self.data.remaining_raw_time(lot, window.until.index() + 1))),
+        }
     }
 
     /// The first lot (in rank order) whose compatible lots, added in rank
     /// order up to the maximum batch size, reach the minimum batch size.
-    fn batch(&self, ranked: &[(usize, &Waiting)], criteria: &[BatchCriterion]) -> Option<Selection> {
+    fn batch(&self, ranked: &[Candidate], criteria: &[BatchCriterion]) -> Option<Selection> {
         let mut tried: Vec<&Lot> = Vec::new();
-        for (_, leader) in ranked {
-            if tried.iter().any(|lot| self.compatible(lot, &leader.lot, criteria)) {
+        for leader in ranked.iter().map(|candidate| &candidate.waiting.lot) {
+            if tried.iter().any(|lot| self.compatible(lot, leader, criteria)) {
                 continue;
             }
-            tried.push(&leader.lot);
-            let size = self.data.step(&leader.lot).batch.expect("batching steps have a batch size");
+            tried.push(leader);
+            let size = self.data.step(leader).batch.expect("batching steps have a batch size");
             let mut wafers = 0;
             let mut batch = Vec::new();
-            for &(index, waiting) in ranked {
-                let lot = &waiting.lot;
-                if self.compatible(&leader.lot, lot, criteria) && wafers + lot.wafers <= size.max {
+            for candidate in ranked {
+                let lot = &candidate.waiting.lot;
+                if self.compatible(leader, lot, criteria) && wafers + lot.wafers <= size.max {
                     wafers += lot.wafers;
-                    batch.push(index);
+                    batch.push(candidate.index);
                 }
             }
             if wafers >= size.min {

@@ -40,9 +40,9 @@ function load(name: string, files: File[]): FabDatasetInfo {
 
 function run(request: FabRunRequest, memory: WebAssembly.Memory): FabResult {
   if (!dataset) throw new Error('Choose a dataset first.')
-  const { weeks, seed, ranks } = request
+  const { weeks, seed, strategy } = request
   const onWeek = (week: FabWeek) => post({ type: 'week', week })
-  const result = runFab(dataset, weeks * 7, 0, seed, ranks, onWeek) as FabReports & {
+  const result = runFab(dataset, weeks * 7, 0, seed, strategy, onWeek) as FabReports & {
     transitions: number
     elapsedMs: number
   }

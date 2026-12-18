@@ -1,7 +1,8 @@
 import { join } from 'node:path'
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 
 const data = process.env.SMT2020_DATA
+const LEADERBOARD = 'https://raw.githubusercontent.com/code-gihan/semiconductor-fab-challenge/leaderboard/leaderboard.json'
 
 /** A folder of the SMT2020 AutoSched data. */
 const autoSched = (folder: string) => join(data ?? '', 'AutoSched', folder)
@@ -38,8 +39,9 @@ test.describe('the site', () => {
     const sections = page.getByRole('navigation', { name: 'Sections' })
     for (const [name, anchor] of [
       ['What you decide', '#decisions'],
-      ['How it works', '#stages'],
+      ['Build a strategy', '#strategy'],
       ['Run the fab', '#fab'],
+      ['Ranking', '#ranking'],
       ['Sources', '#sources'],
     ]) {
       await expect(sections.getByRole('link', { name })).toHaveAttribute('href', anchor)
@@ -55,17 +57,118 @@ test.describe('the site', () => {
     await expect(bars.getByRole('listitem').filter({ hasText: /^MList/ })).not.toContainText('not run')
   })
 
-  test('puts the strategy first and waits for a model', async ({ page }) => {
+  test('opens the editor on the queue-time critical ratio, which the fab waits to run', async ({ page }) => {
+    const editor = page.locator('#strategy')
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Start order', 'hot', 'ratio', 'late', 'qtcr', 'cr'])
+    await expect(editor.locator('.wire')).toHaveCount(14)
+    await expect(editor.getByRole('heading', { name: 'Start order' })).toBeVisible()
+
     const fab = page.locator('#fab')
-    const strategies = fab.getByRole('radiogroup', { name: 'Your strategy' })
-    await expect(strategies.getByRole('radio')).toHaveCount(3)
-    await expect(strategies.getByRole('radio', { name: 'SMT2020 rules' })).toBeChecked()
+    await expect(fab.getByRole('heading', { name: 'Your strategy: Queue-time critical ratio' })).toBeVisible()
+    await expect(fab.getByText('Sort by hot, then by Setup (h), then by qtcr, then by cr')).toBeVisible()
     await expect(fab.getByLabel('Run length')).toBeHidden()
     await expect(fab.getByText('No model chosen yet.')).toBeVisible()
     await expect(fab.getByText('SMT2020 on des-engine, WebAssembly')).toBeVisible()
     await expect(fab.getByRole('button', { name: 'Run' })).toBeDisabled()
   })
+
+  test('builds a strategy from a template with the inspector', async ({ page }) => {
+    const editor = page.locator('#strategy')
+    const fab = page.locator('#fab')
+    await editor.getByRole('button', { name: 'SMT2020 rules' }).click()
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Start order'])
+    await expect(fab.getByText('No key: each tool group keeps its own SMT2020 rule.')).toBeVisible()
+
+    await editor.getByRole('button', { name: 'Divide' }).click()
+    await expect(editor.getByLabel('Part')).toHaveValue('component:c1')
+    await editor.getByLabel('A', { exact: true }).selectOption('lot:due_hours')
+    await editor.getByLabel('B', { exact: true }).selectOption('lot:work_left_hours')
+    await editor.getByLabel('Name', { exact: true }).last().fill('slack')
+    await editor.getByLabel('Part').selectOption('output')
+    await editor.getByRole('button', { name: 'Add a key' }).click()
+    await editor.getByLabel('Sort by').selectOption('node:slack')
+    await editor.getByLabel('Name', { exact: true }).first().fill('Least slack')
+
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Start order', 'slack'])
+    await expect(editor.locator('.wire')).toHaveCount(3)
+    await expect(fab.getByRole('heading', { name: 'Your strategy: Least slack' })).toBeVisible()
+    await expect(fab.getByText('Sort by slack')).toBeVisible()
+
+    await editor.getByLabel('Part').selectOption('component:slack')
+    await editor.getByRole('button', { name: 'Delete slack' }).click()
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Start order'])
+    await expect(fab.getByText('No key: each tool group keeps its own SMT2020 rule.')).toBeVisible()
+  })
+
+  test('wires parts on the canvas, but never into a loop', async ({ page }) => {
+    const editor = page.locator('#strategy')
+    await port(editor, 'input', 'wafers').dragTo(port(editor, 'component:hot', 'in1'))
+    await editor.getByLabel('Part').selectOption('component:hot')
+    await expect(editor.getByLabel('B', { exact: true })).toHaveValue('lot:wafers')
+
+    // qtcr reads ratio, so ratio may not read qtcr.
+    await port(editor, 'component:qtcr', 'out').dragTo(port(editor, 'component:ratio', 'in0'))
+    await editor.getByLabel('Part').selectOption('component:ratio')
+    await expect(editor.getByLabel('A', { exact: true })).toHaveValue('lot:queue_time_left_hours')
+    await expect(editor.locator('.wire')).toHaveCount(15)
+  })
+
+  test('submits the strategy in the editor and opens ranked ones', async ({ page }) => {
+    const ranked = {
+      name: 'Hot lots first, then first come',
+      nodes: [{ id: 'hot', op: 'multiply', in: [{ lot: 'priority' }, { value: -1 }], at: [232, 24] }],
+      keys: [{ node: 'hot' }],
+    }
+    await page.route(LEADERBOARD, (route) =>
+      route.fulfill({
+        json: {
+          scenario: { dataset: 'HVLM_Model', days: 1456, warmupDays: 364, seed: 1 },
+          entries: [
+            {
+              name: ranked.name,
+              author: 'someone',
+              issue: 7,
+              submitted: '2026-12-18T10:00:00Z',
+              queueTimeViolatedPercent: 6.853,
+              queueTimes: 2061491,
+              cycleTimeDays: 41.415,
+              onTimePercent: 76.51,
+              strategy: ranked,
+            },
+          ],
+        },
+      }),
+    )
+    await page.reload()
+
+    const ranking = page.locator('#ranking')
+    const submit = ranking.getByRole('link', { name: 'Submit Queue-time critical ratio' })
+    const url = new URL((await submit.getAttribute('href')) ?? '')
+    expect(url.origin + url.pathname).toBe('https://github.com/code-gihan/semiconductor-fab-challenge/issues/new')
+    expect(url.searchParams.get('template')).toBe('strategy.yml')
+    expect(url.searchParams.get('title')).toBe('Strategy: Queue-time critical ratio')
+    expect(JSON.parse(url.searchParams.get('strategy') ?? '').keys).toHaveLength(4)
+
+    await expect(
+      ranking.getByText('Every strategy runs HVLM_Model for 208 weeks with seed 1; the 156 weeks after a 52-week warm-up are scored.'),
+    ).toBeVisible()
+    const row = ranking.getByRole('row').filter({ hasText: 'someone' })
+    await expect(row.getByRole('cell')).toHaveText([ranked.name, 'someone', '6.85%', '41.4 days', '76.5%', 'Open in the editor'])
+    await row.getByRole('button', { name: 'Open in the editor' }).click()
+    await expect(parts(page.locator('#strategy'))).toHaveText(['Waiting lot', 'Start order', 'hot'])
+    await expect(page.locator('#fab').getByRole('heading', { name: `Your strategy: ${ranked.name}` })).toBeVisible()
+  })
+
+  test('reads the ranking from the repository', async ({ page }) => {
+    await expect(page.locator('#ranking').getByText(/^Every strategy runs HVLM_Model for 208 weeks/)).toBeVisible()
+  })
 })
+
+/** The titles of the parts on the strategy canvas: the input, the output and the components. */
+const parts = (editor: Locator) => editor.locator('.joint-element .title')
+
+/** A port of a part on the strategy canvas. */
+const port = (editor: Locator, part: string, name: string) => editor.locator(`[model-id="${part}"] [port="${name}"]`)
 
 test.describe('the fab on the SMT2020 data', () => {
   test.skip(!data, 'needs the SMT2020 data (SMT2020_DATA)')
@@ -86,7 +189,6 @@ test.describe('the fab on the SMT2020 data', () => {
     await fab.locator('input[type=file]').setInputFiles(autoSched(DATASETS[0].folder))
     await expect(fab.getByText(DATASETS[0].summary)).toBeVisible()
 
-    await fab.getByRole('radio', { name: 'Queue-time critical ratio' }).check()
     await fab.getByText('Advanced settings').click()
     await fab.getByLabel('Run length').selectOption('4')
 
@@ -133,7 +235,8 @@ test.describe('the fab on the SMT2020 data', () => {
   })
 
   for (const { folder, summary } of DATASETS) {
-    test(`loads and runs ${folder}`, async ({ page }) => {
+    test(`loads and runs ${folder} by its own rules`, async ({ page }) => {
+      await page.locator('#strategy').getByRole('button', { name: 'SMT2020 rules' }).click()
       const fab = page.locator('#fab')
       await fab.locator('input[type=file]').setInputFiles(autoSched(folder))
       await expect(fab.getByText(summary)).toBeVisible({ timeout: 60_000 })

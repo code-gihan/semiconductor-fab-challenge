@@ -49,12 +49,14 @@ mod lot;
 mod model;
 mod random;
 mod simulation;
+mod strategy;
 mod table;
 
 pub use dataset::{Dataset, Rank, Tables};
 pub use des_engine::SimTime;
 pub use error::{Error, Result};
 pub use simulation::{Config, Report, Run, Simulation, Week};
+pub use strategy::Strategy;
 pub use table::{Column, Table};
 
 /// `count` times `time`, in exact integer milliseconds.

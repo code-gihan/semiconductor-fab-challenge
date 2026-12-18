@@ -33,6 +33,7 @@ use devs::Coupled;
 
 use crate::dataset::{Dataset, Distribution, ProcessUnit, ProductId, Rank, SetupId, StepSpec};
 use crate::lot::{Lot, QueueTimeWindow};
+use crate::strategy::Strategy;
 use crate::times;
 use dispatch::Offer;
 
@@ -112,8 +113,15 @@ impl QueueTimeRecord {
 pub(crate) struct FabData {
     pub dataset: Dataset,
     pub routes: Vec<RouteData>,
-    /// Ranking criteria of each tool group.
-    pub ranks: Vec<Vec<Rank>>,
+    pub ranking: Ranking,
+}
+
+/// How the tool groups order their waiting lots.
+pub(crate) enum Ranking {
+    /// The ranking criteria of each tool group.
+    Criteria(Vec<Vec<Rank>>),
+    /// One strategy for every tool group.
+    Strategy(Strategy),
 }
 
 /// Quantities derived from a product's route.
@@ -165,9 +173,12 @@ impl SegmentShare {
 pub type FlowFactors = HashMap<(String, String), f64>;
 
 impl FabData {
+    /// The data of `dataset`, its tool groups ranking lots by `strategy` or
+    /// else by `ranks` or else by their own criteria.
     pub fn new(
         dataset: &Dataset,
         ranks: Option<&[Rank]>,
+        strategy: Option<&Strategy>,
         flow_factors: Option<&FlowFactors>,
     ) -> FabData {
         // Names of routes, product families and steps as numbers, so that
@@ -202,12 +213,17 @@ impl FabData {
                 }
             })
             .collect();
-        let ranks = dataset
-            .tool_groups
-            .iter()
-            .map(|group| ranks.map_or_else(|| group.ranks.clone(), <[Rank]>::to_vec))
-            .collect();
-        FabData { dataset: dataset.clone(), routes, ranks }
+        let ranking = match strategy {
+            Some(strategy) => Ranking::Strategy(strategy.clone()),
+            None => Ranking::Criteria(
+                dataset
+                    .tool_groups
+                    .iter()
+                    .map(|group| ranks.map_or_else(|| group.ranks.clone(), <[Rank]>::to_vec))
+                    .collect(),
+            ),
+        };
+        FabData { dataset: dataset.clone(), routes, ranking }
     }
 
     pub fn step(&self, lot: &Lot) -> &StepSpec {

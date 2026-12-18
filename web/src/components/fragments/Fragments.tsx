@@ -148,33 +148,33 @@ export function DecisionNode() {
   )
 }
 
-/** The leaderboard as it stands before the first fab model is playable. */
+/** The leaderboard before a strategy is entered. */
 export function Leaderboard() {
   return (
     <div className={styles.ui} data-ui aria-hidden="true">
       <div className={styles.bar}>
         <span>Leaderboard · HVLM</span>
-        <span>Opens with the first fab model</span>
+        <span>Lower is better</span>
       </div>
       <table className={styles.table}>
         <thead>
           <tr>
             <th>Rank</th>
-            <th>Rule</th>
+            <th>Strategy</th>
             <th>QT violations</th>
-            <th>OHT load</th>
+            <th>Cycle time</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td>–</td>
-            <td>FIFO baseline</td>
+            <td>SMT2020 rules</td>
             <td>–</td>
             <td>–</td>
           </tr>
           <tr>
             <td>–</td>
-            <td>Your rule</td>
+            <td>Your strategy</td>
             <td>–</td>
             <td>–</td>
           </tr>
@@ -200,8 +200,8 @@ export function RankKeys() {
         </div>
         <div className={styles.key}>
           <b>2</b>
-          <strong>OHT load</strong>
-          <span>then lightest</span>
+          <strong>Mean cycle time</strong>
+          <span>then shortest</span>
         </div>
       </div>
     </div>

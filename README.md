@@ -1,8 +1,8 @@
 # semiconductor-fab-challenge
 
 No-code dispatching challenge on a semiconductor FAB production and logistics simulation
-(SMT2020 + SMAT2022). Players draw dispatching, setup and OHT rules as flowcharts, run the fab in the
-browser, and are ranked by queue-time violations first and OHT load second.
+(SMT2020 + SMAT2022). Players build dispatching strategies from components on a canvas, run the fab
+in the browser, and are ranked by queue-time violations.
 
 Site: https://code-gihan.github.io/semiconductor-fab-challenge/
 
@@ -15,11 +15,13 @@ In development. What runs today:
 - `devs`, classic DEVS models run on des-engine, and `smt2020`, the SMT2020 production model built
   with them.
 - `sim-wasm`, their WebAssembly bindings, running in Web Workers on the site.
-- The site, with a live benchmark of the engine's three pending-event sets, and the SMT2020 fab run
-  on a model folder the visitor chooses, with one of three lot-ranking strategies.
+- The site, with a live benchmark of the engine's three pending-event sets, the strategy editor
+  ([JointJS](https://github.com/clientIO/joint) free edition, `@joint/core`), and the SMT2020 fab
+  run with the visitor's strategy on a model folder they choose.
+- The ranking: strategies submitted as GitHub issues are scored by a GitHub Action
+  ([`docs/strategy.md`](docs/strategy.md)).
 
-Next: the SMAT2022 transport model, the rule editor
-([JointJS](https://github.com/clientIO/joint) free edition, `@joint/core`), and the leaderboard.
+Next: the SMAT2022 transport model, and OHT load in the ranking.
 
 ## Layout
 
@@ -29,18 +31,25 @@ crates/
   devs/           DEVS atomic and coupled models on des-engine
   smt2020/        the SMT2020 fab as DEVS models: data loading, models, reports
   sim-wasm/       wasm-bindgen bindings of the engine and the fab for the web app
+  ranking/        scores submitted strategies and keeps the leaderboard (run by the rank workflow)
 docs/
   sharpsim-port.md  how the port maps to SharpSim
   devs-smt2020.md   the DEVS layer, the SMT2020 model and how the site runs it
+  strategy.md       strategies, their format and editor, and the ranking
 web/              React + TypeScript app (Vite)
   src/
     pages/        one folder per page; each section in its own folder
     components/   shared building blocks (frames, interface fragments, footer, lab panels)
     effects/      anime.js motion recipes and the scope hook that reverts them
     engine/       the Web Workers that run the WASM engine and fab, and their React hooks
+    strategy/     the strategy format, its templates and the JointJS editor
+    ranking/      the leaderboard the site reads, and how a strategy is submitted
     content/      site text, sources and photo credits
     styles/       design tokens and global styles
-.github/workflows/deploy.yml  builds and publishes the site to GitHub Pages
+.github/
+  workflows/deploy.yml          builds and publishes the site to GitHub Pages
+  workflows/rank.yml            ranks a strategy submitted as an issue
+  ISSUE_TEMPLATE/strategy.yml   the form a strategy is submitted with
 ```
 
 New pages go in `web/src/pages/` and are routed in `App.tsx`. New motion goes in

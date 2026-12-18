@@ -12,8 +12,8 @@ export interface FabDatasetInfo {
 export interface FabRunRequest {
   weeks: number
   seed: number
-  /** The lot ranking every tool group applies, or null for each tool group's own. */
-  ranks: string[] | null
+  /** The JSON of the strategy every tool group ranks its lots by (docs/strategy.md). */
+  strategy: string
 }
 
 /** The fab at the end of a simulated week; all but the WIP are counted from the start. */
