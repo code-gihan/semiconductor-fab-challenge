@@ -1,0 +1,9 @@
+{
+  "scenario": {
+    "dataset": "HVLM_Model",
+    "days": 1456,
+    "warmupDays": 364,
+    "seed": 1
+  },
+  "entries": []
+}
