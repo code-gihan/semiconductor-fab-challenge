@@ -507,6 +507,45 @@ mod ranking {
     }
 
     #[test]
+    fn strategy_reads_the_lots_and_the_free_tool() {
+        // At 5 h, a tool that has started 4 lots since its setup chooses between lot 0, released at
+        // 2 h, at step 2 of 4 and lot 1, released at 0, at step 3.
+        let day = SimTime::from_days(1);
+        let mut queue = [waiting(1, day, None), waiting(2, day, None)];
+        queue[0].lot.start = SimTime::from_hours(2);
+        queue[1].lot.step = StepIndex::new(2);
+        let now = SimTime::from_hours(5);
+        let select = |strategy: &str| {
+            let strategy = Strategy::from_json(strategy).unwrap();
+            let data = FabData::new(&dataset(), None, Some(&strategy), None);
+            Selector::new(&data, 0, 0, Offer { setup: None, run: 4, idle: true }, now).select(&queue)
+        };
+        // A measure of the lots as the key, the smallest or the largest first.
+        let by = |measure: &str, largest_first: bool| {
+            select(&format!(r#"{{ "nodes": [], "keys": [{{ "lot": "{measure}", "largest_first": {largest_first} }}] }}"#))
+        };
+        assert_eq!([by("age_hours", false), by("age_hours", true)], [Some(Selection::Lot(0)), Some(Selection::Lot(1))]);
+        assert_eq!([by("steps_left", false), by("steps_left", true)], [Some(Selection::Lot(1)), Some(Selection::Lot(0))]);
+
+        // Lot 1 if the reading is `value`, else lot 0, the first to arrive.
+        let lot_1_if = |source: &str, value: f64, then: &str| {
+            let key = format!(
+                r#"{{ "id": "key", "op": "if", "compare": "equal", "in": [{source}, {{ "value": {value} }}, {then}, {{ "value": 1 }}] }}"#
+            );
+            select(&format!(r#"{{ "nodes": [{key}], "keys": [{{ "node": "key" }}] }}"#))
+        };
+        // Of the lots, only lot 1 reads `value`: it takes key 0, lot 0 key 1.
+        assert_eq!(lot_1_if(r#"{ "lot": "age_hours" }"#, 5.0, r#"{ "value": 0 }"#), Some(Selection::Lot(1)));
+        assert_eq!(lot_1_if(r#"{ "lot": "steps_left" }"#, 2.0, r#"{ "value": 0 }"#), Some(Selection::Lot(1)));
+        // Both lots read the tool: then the shorter wait, lot 1, else 1 for both, lot 0.
+        let waiting = r#"{ "lot": "waiting_hours" }"#;
+        assert_eq!(lot_1_if(r#"{ "tool": "queue_lots" }"#, 2.0, waiting), Some(Selection::Lot(1)));
+        assert_eq!(lot_1_if(r#"{ "tool": "queue_lots" }"#, 3.0, waiting), Some(Selection::Lot(0)));
+        assert_eq!(lot_1_if(r#"{ "tool": "setup_run" }"#, 4.0, waiting), Some(Selection::Lot(1)));
+        assert_eq!(lot_1_if(r#"{ "tool": "batching" }"#, 0.0, waiting), Some(Selection::Lot(1)));
+    }
+
+    #[test]
     fn queue_time_rules_prefer_lots_in_a_segment() {
         let day = SimTime::from_days(1);
         let queue = [waiting(1, day, None), waiting(2, day, Some(SimTime::ZERO))];

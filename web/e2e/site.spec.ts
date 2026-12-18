@@ -59,7 +59,7 @@ test.describe('the site', () => {
 
   test('opens the editor on the queue-time critical ratio, which the fab waits to run', async ({ page }) => {
     const editor = page.locator('#strategy')
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Start order', 'hot', 'ratio', 'late', 'qtcr', 'cr'])
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'hot', 'ratio', 'late', 'qtcr', 'cr'])
     await expect(editor.locator('.wire')).toHaveCount(14)
     await expect(editor.getByRole('heading', { name: 'Start order' })).toBeVisible()
 
@@ -76,7 +76,7 @@ test.describe('the site', () => {
     const editor = page.locator('#strategy')
     const fab = page.locator('#fab')
     await editor.getByRole('button', { name: 'SMT2020 rules' }).click()
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Start order'])
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order'])
     await expect(fab.getByText('No key: each tool group keeps its own SMT2020 rule.')).toBeVisible()
 
     await editor.getByRole('button', { name: 'Divide' }).click()
@@ -86,23 +86,23 @@ test.describe('the site', () => {
     await editor.getByLabel('Name', { exact: true }).last().fill('slack')
     await editor.getByLabel('Part').selectOption('output')
     await editor.getByRole('button', { name: 'Add a key' }).click()
-    await editor.getByLabel('Sort by').selectOption('node:slack')
+    await editor.getByLabel('Sort by', { exact: true }).selectOption('node:slack')
     await editor.getByLabel('Name', { exact: true }).first().fill('Least slack')
 
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Start order', 'slack'])
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'slack'])
     await expect(editor.locator('.wire')).toHaveCount(3)
     await expect(fab.getByRole('heading', { name: 'Your strategy: Least slack' })).toBeVisible()
     await expect(fab.getByText('Sort by slack')).toBeVisible()
 
     await editor.getByLabel('Part').selectOption('component:slack')
     await editor.getByRole('button', { name: 'Delete slack' }).click()
-    await expect(parts(editor)).toHaveText(['Waiting lot', 'Start order'])
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order'])
     await expect(fab.getByText('No key: each tool group keeps its own SMT2020 rule.')).toBeVisible()
   })
 
   test('wires parts on the canvas, but never into a loop', async ({ page }) => {
     const editor = page.locator('#strategy')
-    await port(editor, 'input', 'wafers').dragTo(port(editor, 'component:hot', 'in1'))
+    await port(editor, 'lot', 'wafers').dragTo(port(editor, 'component:hot', 'in1'))
     await editor.getByLabel('Part').selectOption('component:hot')
     await expect(editor.getByLabel('B', { exact: true })).toHaveValue('lot:wafers')
 
@@ -120,6 +120,85 @@ test.describe('the site', () => {
     await editor.getByRole('button', { name: 'Subtract', exact: true }).click()
     await port(editor, 'component:c2', 'out').dragTo(port(editor, 'output', 'key1'))
     await expect(page.locator('#fab').getByText('Sort by hot, then by c2')).toBeVisible()
+  })
+
+  test('weighs lots by the apparent tardiness cost, largest first', async ({ page }) => {
+    const editor = page.locator('#strategy')
+    const fab = page.locator('#fab')
+    const keys = editor.locator('[model-id="output"] .port-label')
+    await editor.getByRole('button', { name: 'Apparent tardiness cost' }).click()
+    await expect(parts(editor)).toHaveText([
+      'Waiting lot', 'Free tool', 'Start order', 'slack', 'ahead', 'scaled', 'urgency', 'weight', 'atc',
+    ])
+    await expect(keys).toHaveText(['Sort by', 'then by largest', 'then by'])
+    await expect(fab.getByText('Sort by Setup (h), then by largest atc')).toBeVisible()
+
+    await editor.getByLabel('then by, order').selectOption('Smallest first')
+    await expect(keys).toHaveText(['Sort by', 'then by', 'then by'])
+    await expect(fab.getByText('Sort by Setup (h), then by atc')).toBeVisible()
+  })
+
+  test('reads the free tool in a component, never as a key', async ({ page }) => {
+    const editor = page.locator('#strategy')
+    await editor.getByRole('button', { name: 'SMT2020 rules' }).click()
+    await editor.getByRole('button', { name: 'If', exact: true }).click()
+    await port(editor, 'tool', 'queue_lots').dragTo(port(editor, 'component:c1', 'in0'))
+    await port(editor, 'tool', 'setup_run').dragTo(port(editor, 'output', 'key0'))
+    await expect(editor.locator('.wire')).toHaveCount(1)
+    await expect(editor.getByLabel('A', { exact: true })).toHaveValue('tool:queue_lots')
+
+    await editor.getByLabel('Part').selectOption('output')
+    await editor.getByRole('button', { name: 'Add a key' }).click()
+    const key = editor.getByLabel('Sort by', { exact: true })
+    await expect(key.locator('option[value^="lot:"]')).toHaveCount(12)
+    await expect(key.locator('option[value^="tool:"]')).toHaveCount(0)
+  })
+
+  test('opens a strategy written as JSON once the engine takes it', async ({ page }) => {
+    const editor = page.locator('#strategy')
+    const json = editor.getByLabel('Strategy JSON')
+    const open = editor.getByRole('button', { name: 'Open this JSON' })
+    await editor.getByText('Strategy as JSON').click()
+    await expect(json).toHaveValue(/"name": "Queue-time critical ratio"/)
+    await expect(open).toBeDisabled()
+
+    const busy = {
+      id: 'busy',
+      op: 'if',
+      compare: 'greater',
+      in: [{ tool: 'queue_lots' }, { value: 20 }, { lot: 'setup_hours' }, { value: 0 }],
+    }
+    await json.fill(JSON.stringify({ name: 'Tool aware', nodes: [busy], keys: [{ node: 'busy' }, { tool: 'setup_run' }] }))
+    await open.click()
+    await expect(editor.getByRole('alert')).toHaveText('strategy: key 2 reads the free tool: a key must vary from lot to lot')
+    await expect(parts(editor)).toHaveCount(8)
+
+    const keys = [{ node: 'busy' }, { lot: 'age_hours', largest_first: true }]
+    await json.fill(JSON.stringify({ name: 'Tool aware', nodes: [busy], keys }))
+    await open.click()
+    await expect(parts(editor)).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'busy'])
+    await expect(editor.getByRole('alert')).toBeHidden()
+    await expect(page.locator('#fab').getByText('Sort by busy, then by largest Age (h)')).toBeVisible()
+  })
+
+  test('makes room for parts added below or dragged right', async ({ page }) => {
+    const editor = page.locator('#strategy')
+    const paper = editor.locator('.joint-paper')
+    const before = await box(paper)
+    for (let added = 0; added < 9; added++) await editor.getByRole('button', { name: 'Abs', exact: true }).click()
+    const grown = await box(paper)
+    const last = await box(editor.locator('[model-id="component:c9"]'))
+    expect(grown.height).toBeGreaterThan(before.height)
+    expect(last.y + last.height).toBeLessThanOrEqual(grown.y + grown.height)
+
+    const cr = editor.locator('[model-id="component:cr"]')
+    const title = await box(cr.locator('.title'))
+    await page.mouse.move(title.x + 4, title.y + 4)
+    await page.mouse.down()
+    await page.mouse.move(title.x + 404, title.y + 4, { steps: 8 })
+    await page.mouse.up()
+    const moved = await box(cr)
+    expect(moved.x + moved.width).toBeLessThan((await box(editor.locator('[model-id="output"]'))).x)
   })
 
   test('submits the strategy in the editor and opens ranked ones', async ({ page }) => {
@@ -169,7 +248,7 @@ test.describe('the site', () => {
     const row = rows.filter({ hasText: 'someone' })
     await expect(row.getByRole('cell')).toHaveText([ranked.name, 'someone', '6.85%', '41.4 days', '76.5%', 'Open in the editor'])
     await row.getByRole('button', { name: 'Open in the editor' }).click()
-    await expect(parts(page.locator('#strategy'))).toHaveText(['Waiting lot', 'Start order', 'hot'])
+    await expect(parts(page.locator('#strategy'))).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'hot'])
     await expect(page.locator('#fab').getByRole('heading', { name: `Your strategy: ${ranked.name}` })).toBeVisible()
   })
 
@@ -178,11 +257,18 @@ test.describe('the site', () => {
   })
 })
 
-/** The titles of the parts on the strategy canvas: the input, the output and the components. */
+/** The titles of the parts on the strategy canvas: the two inputs, the output and the components. */
 const parts = (editor: Locator) => editor.locator('.joint-element .title')
 
 /** A port of a part on the strategy canvas. */
 const port = (editor: Locator, part: string, name: string) => editor.locator(`[model-id="${part}"] [port="${name}"]`)
+
+/** Where `element` is on the page; it must be shown. */
+async function box(element: Locator) {
+  const found = await element.boundingBox()
+  if (!found) throw new Error(`${element} is not shown`)
+  return found
+}
 
 test.describe('the fab on the SMT2020 data', () => {
   test.skip(!data, 'needs the SMT2020 data (SMT2020_DATA)')

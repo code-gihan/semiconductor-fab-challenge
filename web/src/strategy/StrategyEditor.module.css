@@ -179,7 +179,7 @@
   font-size: var(--step-small);
 }
 
-.rows li > :nth-child(3) {
+.rows li > :nth-child(n + 3) {
   grid-column: 2;
   justify-self: start;
 }
@@ -201,6 +201,45 @@
 .measures dd {
   color: var(--muted);
   font-size: var(--step-small);
+}
+
+/* The strategy as JSON, folded away under the editor. */
+.json {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem var(--pad);
+  background: var(--surface);
+  font-size: var(--step-small);
+}
+
+.json summary {
+  min-height: 40px;
+  align-content: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.json summary:hover {
+  color: var(--ink);
+}
+
+.json[open] {
+  padding-bottom: var(--pad);
+}
+
+.json textarea {
+  width: 100%;
+  padding: 0.75rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.json > button {
+  justify-self: start;
 }
 
 @media (min-width: 1200px) {

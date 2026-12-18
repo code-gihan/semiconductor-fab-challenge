@@ -96,6 +96,13 @@ pub fn run_fab(
     Ok(result)
 }
 
+/// Checks the JSON of a strategy as `runFab` reads it (`docs/strategy.md`); throws an error naming
+/// the first mistake.
+#[wasm_bindgen(js_name = checkStrategy)]
+pub fn check_strategy(strategy: &str) -> Result<(), JsError> {
+    Strategy::from_json(strategy).map(drop).map_err(js_error)
+}
+
 fn js_error(error: smt2020::Error) -> JsError {
     JsError::new(&error.to_string())
 }

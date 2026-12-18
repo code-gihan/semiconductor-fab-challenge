@@ -7,7 +7,7 @@ use des_engine::SimTime;
 use super::{FabData, Ranking};
 use crate::dataset::{BatchCriterion, Rank, Rule, SetupId};
 use crate::lot::Lot;
-use crate::strategy::{Keys, Measure, compare_keys};
+use crate::strategy::{Keys, LotMeasure, ToolMeasure, compare_keys};
 
 /// What a tool offers to its tool group: it can start one more job, and a job
 /// assigned now finds `setup` on the tool, which has run `run` lots with that
@@ -83,7 +83,7 @@ impl<'a> Selector<'a> {
             .iter()
             .enumerate()
             .filter(|(_, waiting)| self.eligible(&waiting.lot))
-            .map(|(index, waiting)| Candidate { index, waiting, keys: self.keys(&waiting.lot) });
+            .map(|(index, waiting)| Candidate { index, waiting, keys: self.keys(&waiting.lot, queue) });
         if spec.batching.is_empty() {
             let best = candidates.min_by(|a, b| self.compare(a, b))?;
             return Some(Selection::Lot(best.index));
@@ -113,31 +113,48 @@ impl<'a> Selector<'a> {
         .then(a.waiting.seq.cmp(&b.waiting.seq))
     }
 
-    /// The keys of `lot` under the strategy; unused under ranking criteria.
-    fn keys(&self, lot: &Lot) -> Keys {
+    /// The keys of `lot`, waiting in `queue`, under the strategy; unused
+    /// under ranking criteria.
+    fn keys(&self, lot: &Lot, queue: &[Waiting]) -> Keys {
         match &self.data.ranking {
-            Ranking::Strategy(strategy) => strategy.keys(|measure| self.measure(measure, lot)),
+            Ranking::Strategy(strategy) => {
+                strategy.keys(|measure| self.lot_measure(measure, lot), |measure| self.tool_measure(measure, queue))
+            }
             Ranking::Criteria(_) => Keys::default(),
         }
     }
 
     /// The value of `lot` for one measure a strategy reads; times in hours.
-    fn measure(&self, measure: Measure, lot: &Lot) -> f64 {
+    fn lot_measure(&self, measure: LotMeasure, lot: &Lot) -> f64 {
         // Exact below 2^53 ms (285,000 years); the division rounds the same everywhere.
         let hours = |time: SimTime| time.as_milliseconds() as f64 / 3_600_000.0;
+        let steps = self.data.step_count(lot);
         match measure {
-            Measure::Priority => f64::from(lot.priority),
-            Measure::Wafers => f64::from(lot.wafers),
-            Measure::WaitingHours => hours(self.now - lot.arrived),
-            Measure::SetupHours => hours(self.setup_time(lot)),
-            Measure::ProcessHours => hours(self.data.step_raw_time(lot)),
-            Measure::WorkLeftHours => hours(self.data.remaining_raw_time(lot, self.data.step_count(lot))),
-            Measure::DueHours => hours(lot.due - self.now),
-            Measure::InQueueTime => f64::from(u8::from(lot.queue_time.is_some())),
-            Measure::QueueTimeLeftHours => lot.queue_time.map_or(f64::INFINITY, |window| hours(window.deadline() - self.now)),
-            Measure::QueueTimeWorkHours => lot
+            LotMeasure::Priority => f64::from(lot.priority),
+            LotMeasure::Wafers => f64::from(lot.wafers),
+            LotMeasure::WaitingHours => hours(self.now - lot.arrived),
+            LotMeasure::AgeHours => hours(self.now - lot.start),
+            LotMeasure::SetupHours => hours(self.setup_time(lot)),
+            LotMeasure::ProcessHours => hours(self.data.step_raw_time(lot)),
+            LotMeasure::WorkLeftHours => hours(self.data.remaining_raw_time(lot, steps)),
+            LotMeasure::StepsLeft => (steps - lot.step.index()) as f64,
+            LotMeasure::DueHours => hours(lot.due - self.now),
+            LotMeasure::InQueueTime => f64::from(u8::from(lot.queue_time.is_some())),
+            LotMeasure::QueueTimeLeftHours => {
+                lot.queue_time.map_or(f64::INFINITY, |window| hours(window.deadline() - self.now))
+            }
+            LotMeasure::QueueTimeWorkHours => lot
                 .queue_time
                 .map_or(0.0, |window| hours(self.data.remaining_raw_time(lot, window.until.index() + 1))),
+        }
+    }
+
+    /// The value for one measure of the tool, choosing among the lots of `queue`.
+    fn tool_measure(&self, measure: ToolMeasure, queue: &[Waiting]) -> f64 {
+        match measure {
+            ToolMeasure::QueueLots => queue.len() as f64,
+            ToolMeasure::SetupRun => f64::from(self.offer.run),
+            ToolMeasure::Batching => f64::from(u8::from(!self.data.dataset.tool_groups[self.group].batching.is_empty())),
         }
     }
 

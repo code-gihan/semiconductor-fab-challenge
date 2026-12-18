@@ -83,7 +83,7 @@ dataset from them.
 ### Running
 
 ```sh
-cargo run --release -p smt2020 --example run -- "<AutoSched model folder>" <days> [<warm-up days> [<seed>]]
+cargo run --release -p smt2020 --example run -- "<AutoSched model folder>" <days> [<warm-up days> [<seed> [<strategy file>]]]
 ```
 
 `Simulation::new(&dataset, &config, on_week)` builds the fab; `run(end)` returns a `Run` whose

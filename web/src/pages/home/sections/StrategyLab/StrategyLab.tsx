@@ -28,8 +28,8 @@ export function StrategyLab({ strategy, onChange }: Props) {
         <h2 id="strategy-title">Build your strategy</h2>
         <p className={lab.intro} data-intro>
           When a tool is free, it starts one of the lots waiting for it. Your strategy picks which: it
-          reads each waiting lot, works its measures through the components you wire up, and puts the
-          lots in a start order. The lot first in that order starts.
+          reads each waiting lot and the free tool, works their measures through the components you
+          wire up, and puts the lots in a start order. The lot first in that order starts.
         </p>
         <div data-panel>
           <Suspense fallback={<p className={lab.hint}>Loading the editor…</p>}>

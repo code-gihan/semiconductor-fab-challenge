@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { anchors } from '../../content/site'
+import { positioned } from '../../strategy/layout'
 import type { Strategy } from '../../strategy/strategy'
 import { FIRST_STRATEGY } from '../../strategy/templates'
 import { Decisions } from './sections/Decisions/Decisions'
@@ -19,7 +20,7 @@ export function HomePage() {
   const [strategy, setStrategy] = useState<Strategy>(FIRST_STRATEGY)
 
   const open = (ranked: Strategy) => {
-    setStrategy(ranked)
+    setStrategy(positioned(ranked))
     document.getElementById(anchors.strategy)?.scrollIntoView()
   }
 

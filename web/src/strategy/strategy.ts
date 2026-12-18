@@ -3,24 +3,47 @@
 import { OPERATIONS } from './parts'
 
 /** What a strategy reads about a waiting lot. */
-export type Measure =
+export type LotMeasure =
   | 'priority'
   | 'wafers'
   | 'waiting_hours'
+  | 'age_hours'
   | 'setup_hours'
   | 'process_hours'
   | 'work_left_hours'
+  | 'steps_left'
   | 'due_hours'
   | 'in_queue_time'
   | 'queue_time_left_hours'
   | 'queue_time_work_hours'
 
-export type Operation = 'add' | 'subtract' | 'multiply' | 'divide' | 'min' | 'max' | 'if'
+/** What a strategy reads about the free tool and its tool group: the same for every waiting lot. */
+export type ToolMeasure = 'queue_lots' | 'setup_run' | 'batching'
+
+export type Operation =
+  | 'add'
+  | 'subtract'
+  | 'multiply'
+  | 'divide'
+  | 'power'
+  | 'min'
+  | 'max'
+  | 'abs'
+  | 'exp'
+  | 'log'
+  | 'floor'
+  | 'if'
 
 export type Comparison = 'less' | 'less_or_equal' | 'equal' | 'greater_or_equal' | 'greater'
 
-/** Where an input or a key takes its value from: a measure of the lot, a component, a number. */
-export type Source = { lot: Measure } | { node: string } | { value: number }
+/** Where an input takes its value from: a measure of the lot or the tool, a component, a number. */
+export type Source = { lot: LotMeasure } | { tool: ToolMeasure } | { node: string } | { value: number }
+
+/** What a key may read: what varies from lot to lot, a measure of the lot or a component. */
+export type KeySource = { lot: LotMeasure } | { node: string }
+
+/** A key of the start order: the smallest value first, or the largest if `largest_first`. */
+export type Key = KeySource & { largest_first?: boolean }
 
 export interface Component {
   id: string
@@ -36,7 +59,7 @@ export interface Strategy {
   name?: string
   nodes: Component[]
   /** The sort keys, first first; none leaves each tool group its SMT2020 rule. */
-  keys: Source[]
+  keys: Key[]
 }
 
 export const MAX_COMPONENTS = 32
@@ -44,6 +67,16 @@ export const MAX_KEYS = 4
 
 /** An input that takes its value from somewhere: a component's input or a key. */
 export type Target = { component: string; input: number } | { key: number }
+
+/** Whether `source` may be a key: it varies from lot to lot. */
+export const isKeySource = (source: Source): source is KeySource => 'lot' in source || 'node' in source
+
+/** A key reading `source`, the largest first or the smallest. */
+const keyOf = (source: KeySource, largestFirst: boolean | undefined): Key =>
+  largestFirst ? { ...source, largest_first: true } : source
+
+/** What `key` reads, without its order. */
+const keySource = (key: Key): KeySource => ('lot' in key ? { lot: key.lot } : { node: key.node })
 
 /** Whether component `id` reads component `other`, directly or through others. */
 export function reads(strategy: Strategy, id: string, other: string): boolean {
@@ -93,15 +126,15 @@ export function removeComponent(strategy: Strategy, id: string): Strategy {
 
 /** Renames component `id` to `name`, and every input and key that reads it. */
 export function renameComponent(strategy: Strategy, id: string, name: string): Strategy {
-  const rename = (source: Source): Source => ('node' in source && source.node === id ? { node: name } : source)
+  const readsIt = (source: Source) => 'node' in source && source.node === id
   return {
     ...strategy,
     nodes: strategy.nodes.map((component) => ({
       ...component,
       id: component.id === id ? name : component.id,
-      in: component.in.map(rename),
+      in: component.in.map((source) => (readsIt(source) ? { node: name } : source)),
     })),
-    keys: strategy.keys.map(rename),
+    keys: strategy.keys.map((key) => (readsIt(key) ? keyOf({ node: name }, key.largest_first) : key)),
   }
 }
 
@@ -116,11 +149,12 @@ export const moveComponent = (strategy: Strategy, id: string, at: [number, numbe
 export const setComparison = (strategy: Strategy, id: string, compare: Comparison) =>
   update(strategy, id, (component) => ({ ...component, compare }))
 
-/** Connects `source` to `target`; a key one past the last adds a key. */
+/** Connects `source` to `target`; a key one past the last adds a key, and a key keeps its order. */
 export function connect(strategy: Strategy, source: Source, target: Target): Strategy {
   if ('key' in target) {
+    if (!isKeySource(source)) return strategy
     const keys = [...strategy.keys]
-    keys[target.key] = source
+    keys[target.key] = keyOf(source, strategy.keys[target.key]?.largest_first)
     return { ...strategy, keys: keys.slice(0, MAX_KEYS) }
   }
   return update(strategy, target.component, (component) => ({
@@ -128,6 +162,12 @@ export function connect(strategy: Strategy, source: Source, target: Target): Str
     in: component.in.map((old, i) => (i === target.input ? source : old)),
   }))
 }
+
+/** Orders the lots by key `index` with the largest value first, or the smallest. */
+export const setKeyOrder = (strategy: Strategy, index: number, largestFirst: boolean): Strategy => ({
+  ...strategy,
+  keys: strategy.keys.map((key, i) => (i === index ? keyOf(keySource(key), largestFirst) : key)),
+})
 
 /** Disconnects `target`: a component input goes back to its default number, a key goes. */
 export function disconnect(strategy: Strategy, target: Target): Strategy {

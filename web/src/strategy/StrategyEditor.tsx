@@ -1,11 +1,13 @@
 // The strategy editor: start from a template, add components, wire them on the canvas between the
-// waiting lot and the start order, and set each part in the inspector.
+// inputs and the start order, set each part in the inspector, and keep or open strategies as JSON.
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react'
-import { createCanvas, freePosition, type Selection } from './canvas'
+import { createCanvas, type Selection } from './canvas'
 import { Inspector } from './Inspector'
+import { freePosition } from './layout'
 import { OPERATIONS } from './parts'
 import { addComponent, MAX_COMPONENTS, type Operation, type Strategy } from './strategy'
 import styles from './StrategyEditor.module.css'
+import { StrategyJson } from './StrategyJson'
 import { TEMPLATES } from './templates'
 
 const OPERATION_LIST = Object.keys(OPERATIONS) as Operation[]
@@ -90,11 +92,13 @@ export function StrategyEditor({ strategy, onChange }: Props) {
         <div className={styles.board}>
           <div ref={container} className={styles.canvas} data-ui />
           <p className={styles.hint}>
-            Drag from a dot on the right of a part to a dot on the left of another. Point at a wire to cut it.
+            Drag from a dot on the right of a part to a dot on the left of another, and point at a wire to cut
+            it. Drag a part lower or further right and the drawing grows.
           </p>
         </div>
         <Inspector strategy={strategy} selection={selection} onChange={onChange} onSelect={setChosen} />
       </div>
+      <StrategyJson strategy={strategy} onChange={onChange} />
     </div>
   )
 }

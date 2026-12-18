@@ -2,26 +2,29 @@
 // Everything the canvas does can be done here too, from the keyboard.
 import { type Dispatch, type SetStateAction, useState } from 'react'
 import { operationTitle, type Selection, selectionKey, selectionOf } from './canvas'
-import { COMPARISONS, MEASURES, OPERATIONS, ORDER } from './parts'
+import { COMPARISONS, LOT_MEASURES, OPERATIONS, ORDER, TOOL_MEASURES } from './parts'
 import {
   type Comparison,
   type Component,
   connect,
   disconnect,
+  type LotMeasure,
   MAX_KEYS,
-  type Measure,
   reads,
   removeComponent,
   renameComponent,
   setComparison,
+  setKeyOrder,
   type Source,
   type Strategy,
+  type ToolMeasure,
 } from './strategy'
 import styles from './StrategyEditor.module.css'
 
 type Edit = Dispatch<SetStateAction<Strategy>>
 
-const MEASURE_LIST = Object.keys(MEASURES) as Measure[]
+const LOT_MEASURE_LIST = Object.keys(LOT_MEASURES) as LotMeasure[]
+const TOOL_MEASURE_LIST = Object.keys(TOOL_MEASURES) as ToolMeasure[]
 const COMPARISON_LIST = Object.keys(COMPARISONS) as Comparison[]
 const NAME_LENGTH = 16
 
@@ -39,7 +42,8 @@ export function Inspector({ strategy, selection, onChange, onSelect }: Props) {
       <label className={styles.field}>
         <span>Part</span>
         <select value={selectionKey(selection)} onChange={(event) => onSelect(selectionOf(event.target.value))}>
-          <option value="input">Waiting lot (input)</option>
+          <option value="lot">Waiting lot (input)</option>
+          <option value="tool">Free tool (input)</option>
           {strategy.nodes.map((node) => (
             <option key={node.id} value={selectionKey({ kind: 'component', id: node.id })}>
               {node.id}: {operationTitle(node)}
@@ -50,8 +54,18 @@ export function Inspector({ strategy, selection, onChange, onSelect }: Props) {
       </label>
       {component ? (
         <ComponentPart strategy={strategy} component={component} onChange={onChange} onSelect={onSelect} />
-      ) : selection.kind === 'input' ? (
-        <InputPart />
+      ) : selection.kind === 'lot' ? (
+        <InputPart
+          title="Waiting lot"
+          intro="What the strategy reads about each lot waiting at a tool group when one of its tools is free."
+          measures={LOT_MEASURES}
+        />
+      ) : selection.kind === 'tool' ? (
+        <InputPart
+          title="Free tool"
+          intro="What the strategy reads about the free tool and its tool group. It is the same for every waiting lot: wire it into an If to choose a rule by the situation."
+          measures={TOOL_MEASURES}
+        />
       ) : (
         <OutputPart strategy={strategy} onChange={onChange} />
       )}
@@ -59,16 +73,22 @@ export function Inspector({ strategy, selection, onChange, onSelect }: Props) {
   )
 }
 
-function InputPart() {
+interface InputProps {
+  title: string
+  intro: string
+  measures: Record<string, { label: string; description: string }>
+}
+
+function InputPart({ title, intro, measures }: InputProps) {
   return (
     <>
-      <h3>Waiting lot</h3>
-      <p>What the strategy reads about each lot waiting at a tool group when one of its tools is free.</p>
+      <h3>{title}</h3>
+      <p>{intro}</p>
       <dl className={styles.measures}>
-        {MEASURE_LIST.map((measure) => (
+        {Object.entries(measures).map(([measure, { label, description }]) => (
           <div key={measure}>
-            <dt>{MEASURES[measure].label}</dt>
-            <dd>{MEASURES[measure].description}</dd>
+            <dt>{label}</dt>
+            <dd>{description}</dd>
           </div>
         ))}
       </dl>
@@ -89,8 +109,17 @@ function OutputPart({ strategy, onChange }: { strategy: Strategy; onChange: Edit
               strategy={strategy}
               source={key}
               label={ORDER.key(index)}
+              forKey
               onChange={(source) => onChange((current) => connect(current, source, { key: index }))}
             />
+            <select
+              aria-label={`${ORDER.key(index)}, order`}
+              value={key.largest_first ? 'largest' : 'smallest'}
+              onChange={(event) => onChange((current) => setKeyOrder(current, index, event.target.value === 'largest'))}
+            >
+              <option value="smallest">Smallest first</option>
+              <option value="largest">Largest first</option>
+            </select>
             <button
               type="button"
               className={styles.quiet}
@@ -188,27 +217,47 @@ interface SourceSelectProps {
   readable?: (id: string) => boolean
   /** The number a fixed number starts at; without it, no number can be chosen. */
   number?: number
+  /** For a key: only what varies from lot to lot, so no measure of the free tool. */
+  forKey?: boolean
   onChange: (source: Source) => void
 }
 
+/** The option value of a source: 'lot:<measure>', 'tool:<measure>', 'node:<id>' or 'value'. */
+function choiceOf(source: Source) {
+  if ('lot' in source) return `lot:${source.lot}`
+  if ('tool' in source) return `tool:${source.tool}`
+  return 'node' in source ? `node:${source.node}` : 'value'
+}
+
 /** Where an input or a key takes its value from: a measure, a component or a number. */
-function SourceSelect({ strategy, source, label, readable = () => true, number, onChange }: SourceSelectProps) {
-  const value = 'lot' in source ? `lot:${source.lot}` : 'node' in source ? `node:${source.node}` : 'value'
+function SourceSelect({ strategy, source, label, readable = () => true, number, forKey, onChange }: SourceSelectProps) {
   const components = strategy.nodes.filter(({ id }) => readable(id))
   const choose = (choice: string) => {
     const [kind, name] = choice.split(/:(.*)/)
-    onChange(kind === 'lot' ? { lot: name as Measure } : kind === 'node' ? { node: name } : { value: number ?? 0 })
+    if (kind === 'lot') onChange({ lot: name as LotMeasure })
+    else if (kind === 'tool') onChange({ tool: name as ToolMeasure })
+    else if (kind === 'node') onChange({ node: name })
+    else onChange({ value: number ?? 0 })
   }
   return (
-    <select aria-label={label} value={value} onChange={(event) => choose(event.target.value)}>
+    <select aria-label={label} value={choiceOf(source)} onChange={(event) => choose(event.target.value)}>
       {number !== undefined && <option value="value">A number</option>}
       <optgroup label="Waiting lot">
-        {MEASURE_LIST.map((measure) => (
+        {LOT_MEASURE_LIST.map((measure) => (
           <option key={measure} value={`lot:${measure}`}>
-            {MEASURES[measure].label}
+            {LOT_MEASURES[measure].label}
           </option>
         ))}
       </optgroup>
+      {!forKey && (
+        <optgroup label="Free tool">
+          {TOOL_MEASURE_LIST.map((measure) => (
+            <option key={measure} value={`tool:${measure}`}>
+              {TOOL_MEASURES[measure].label}
+            </option>
+          ))}
+        </optgroup>
+      )}
       {components.length > 0 && (
         <optgroup label="Components">
           {components.map((component) => (
