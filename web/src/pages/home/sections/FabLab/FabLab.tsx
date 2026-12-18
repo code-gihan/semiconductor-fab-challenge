@@ -76,12 +76,15 @@ export function FabLab() {
     run({ weeks: weekCount, seed, ranks: STRATEGIES[strategy].ranks })
   }
 
+  // Said once as a run starts and once as it ends: the weeks in between are on the button.
   const status = !ready
     ? 'Loading the engine…'
-    : result
-      ? `${millions(result.transitions)} DEVS transitions in ${oneDecimal(result.elapsedMs / 1_000)} s; ` +
-        `${whole(result.memoryBytes / 2 ** 20)} MB of WebAssembly memory`
-      : 'SMT2020 on des-engine, WebAssembly'
+    : running
+      ? `Running ${running.weeks} weeks…`
+      : result
+        ? `${millions(result.transitions)} DEVS transitions in ${oneDecimal(result.elapsedMs / 1_000)} s; ` +
+          `${whole(result.memoryBytes / 1e6)} MB of WebAssembly memory`
+        : 'SMT2020 on des-engine, WebAssembly'
 
   return (
     <section ref={ref} id={anchors.fab} className={lab.section} aria-labelledby="fab-title">
@@ -114,7 +117,7 @@ export function FabLab() {
             ))}
           </div>
 
-          <div className={lab.readout} aria-live="polite">
+          <div className={lab.readout}>
             <div className={lab.headline}>
               <strong>{last ? <CountUp value={violatedShare(last)} format={percent} /> : '–'}</strong>
               <span className={lab.unit}>of critical queue times violated</span>
@@ -222,7 +225,9 @@ export function FabLab() {
             <button type="submit" className={`button button-accent ${lab.run}`} disabled={!ready || !dataset || busy}>
               {running ? `Week ${weeks.length} of ${running.weeks}` : 'Run'}
             </button>
-            <p className={lab.version}>{status}</p>
+            <p className={lab.version} role="status">
+              {status}
+            </p>
           </div>
         </form>
 

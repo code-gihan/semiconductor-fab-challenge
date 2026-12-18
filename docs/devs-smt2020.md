@@ -76,6 +76,10 @@ let dataset = Dataset::load("data/SMT2020/AutoSched/dataset 1")?;
 Hosts without a file system pass a reader instead: `Dataset::from_reader(name, |file| …)` is asked
 for each file the model uses, and only those are read.
 
+A dataset keeps only what the model needs, not the input tables it was built from.
+`Tables::load(path)` reads the tables alone, to edit them before `Dataset::from_tables` builds a
+dataset from them.
+
 ### Running
 
 ```sh
@@ -113,6 +117,31 @@ simultaneous events.
 
 Native, the 90 days take about 6.3 s for 26.7 million DEVS transitions.
 
+### The full SMT2020 cycle
+
+The published AutoSched results cover 1,460 days: one year of warm-up, then three years measured.
+Seed 1, SMT2020 rules, on an Intel i7-10700 (2.9 GHz) under Windows 11; native is the `run`
+example, Chrome the WebAssembly build in a worker:
+
+| Dataset | DEVS transitions | Native | Chrome | Native peak memory | WebAssembly memory |
+| --- | --- | --- | --- | --- | --- |
+| 1 HVLM | 435.6 million | 107 s | 134 s | 12 MiB | 9 MiB |
+| 2 LVHM | 376.6 million | 101 s | 130 s | 83 MiB | 77 MiB |
+| 3 HVLM_E | 490.3 million | 123 s | 157 s | 50 MiB | 56 MiB |
+| 4 LVHM_E | 477.0 million | 143 s | 186 s | 94 MiB | 86 MiB |
+
+- Native peak memory is the process's peak private bytes. WebAssembly memory only grows, so its
+  size is the run's peak.
+- Both builds give the same transitions and the same reports to the last digit, so any run made in
+  a browser can be repeated elsewhere.
+- Loading the model sets the memory peak, not the run. The low-volume, high-mix datasets list
+  about 200,000 lot releases. After loading, dataset 4 holds 13 MiB and its run 24 MiB.
+- Choosing another model on the site keeps the loaded one until the new one has loaded. With
+  dataset 4 both are held for a moment and memory reaches 112 MiB.
+- The fab reports agree with the earlier implementation's comparison with AutoSched. On-time
+  delivery follows cycle time: it is 49 % (dataset 1) and 33 % (dataset 3) where the cycle time is
+  longer than AutoSched's, and 97 % and 92 % for datasets 2 and 4.
+
 ## In the browser
 
 `sim-wasm` exports `FabDataset.load(name, read)` and `runFab(dataset, days, warmupDays, seed,
@@ -129,4 +158,20 @@ Everything is driven by events: worker messages, input events, and a `ResizeObse
 chart's width. There is no polling and no timer.
 
 Measured on dataset 1, 13 weeks (27.1 million transitions): about 8.7 s, and 8 MB of WebAssembly
-memory that stayed the same over repeated runs and dataset reloads.
+memory that stayed the same over repeated runs and dataset reloads. The full cycle is measured
+above.
+
+### End-to-end tests
+
+[`web/e2e`](../web/e2e) holds Playwright tests that drive the site in the installed Chrome. They
+cover the first screen, the engine benchmark, the strategy choice, runs that repeat their results,
+refused folders, and a run on each of the four datasets.
+
+```sh
+cd web
+npm run e2e                                                    # the deployed site
+E2E_BASE_URL=http://localhost:4173/semiconductor-fab-challenge/ npm run e2e   # npm run preview
+```
+
+The fab tests need the SMT2020 data and are skipped without it. They read it from the folder
+`SMT2020_DATA` names, as the Rust data tests do.

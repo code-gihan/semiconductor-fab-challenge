@@ -66,6 +66,7 @@ npm ci
 npm run dev                     # builds the WASM engine, then starts Vite
 npm run build                   # production build in web/dist
 npm run lint
+npm run e2e                     # end-to-end tests of the deployed site (docs/devs-smt2020.md)
 ```
 
 Every push to `main` runs the tests, builds the site and deploys it.

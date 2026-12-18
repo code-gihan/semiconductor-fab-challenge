@@ -17,8 +17,10 @@ dist/
 .env
 *.local
 
-# Test coverage
+# Test coverage and Playwright results
 coverage/
+test-results/
+playwright-report/
 
 # Editor / OS
 .vscode/

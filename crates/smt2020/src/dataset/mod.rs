@@ -29,8 +29,6 @@ pub struct Dataset(Arc<Data>);
 /// Contents of a [`Dataset`]; its fields are internal to the crate.
 pub struct Data {
     pub(crate) name: String,
-    /// The input tables the data is built from.
-    pub(crate) tables: Tables,
     /// Simulation time zero in milliseconds since 1970-01-01.
     pub(crate) start_date: i64,
     pub(crate) areas: Vec<String>,
@@ -50,13 +48,8 @@ impl Dataset {
     /// Loads the AutoSched model at `path`: the folder holding `options.def`
     /// or any folder containing exactly one such model folder.
     pub fn load(path: impl AsRef<Path>) -> Result<Dataset> {
-        let path = path.as_ref();
-        let folder = find_model_folder(path)?;
-        let tables = autosched::parse(&mut |file| {
-            std::fs::read(folder.join(file))
-                .map_err(|error| Error::new(format!("{}: {error}", folder.join(file).display())))
-        })?;
-        Dataset::from_tables(&file_stem(&folder), tables)
+        let folder = find_model_folder(path.as_ref())?;
+        Dataset::from_tables(&file_stem(&folder), read_tables(&folder)?)
     }
 
     /// Builds a dataset from the files of an AutoSched model keyed by file
@@ -76,8 +69,8 @@ impl Dataset {
         Dataset::from_tables(name, tables)
     }
 
-    /// Builds a dataset from input tables, such as the edited
-    /// [`Dataset::tables`] of another dataset, after checking them.
+    /// Builds a dataset from input tables, such as those [`Tables::load`]
+    /// reads and a user edited, after checking them.
     pub fn from_tables(name: &str, tables: Tables) -> Result<Dataset> {
         Ok(Dataset(Arc::new(build::build(name.to_owned(), tables)?)))
     }
@@ -98,11 +91,6 @@ impl Dataset {
         self.products.iter().map(|product| product.name.as_str())
     }
 
-    /// The input tables of the dataset, to read or to edit into another dataset.
-    pub fn tables(&self) -> &Tables {
-        &self.0.tables
-    }
-
     /// The simulation time of a date in AutoSched's format,
     /// `MM/DD/YYYY HH:MM:SS`; time zero is the `start_date` of the table `fab`.
     pub fn time_of(&self, date: &str) -> Result<SimTime> {
@@ -121,6 +109,23 @@ impl Deref for Dataset {
     fn deref(&self) -> &Data {
         &self.0
     }
+}
+
+impl Tables {
+    /// Reads the input tables of the AutoSched model at `path`, found as
+    /// [`Dataset::load`] finds it, to edit them before
+    /// [`Dataset::from_tables`] builds a dataset from them.
+    pub fn load(path: impl AsRef<Path>) -> Result<Tables> {
+        read_tables(&find_model_folder(path.as_ref())?)
+    }
+}
+
+/// The input tables of the AutoSched model in `folder`.
+fn read_tables(folder: &Path) -> Result<Tables> {
+    autosched::parse(&mut |file| {
+        std::fs::read(folder.join(file))
+            .map_err(|error| Error::new(format!("{}: {error}", folder.join(file).display())))
+    })
 }
 
 fn find_model_folder(path: &Path) -> Result<PathBuf> {

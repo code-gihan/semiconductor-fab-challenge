@@ -22,6 +22,10 @@ fn load(number: u32) -> Dataset {
     Dataset::load(data(&format!("AutoSched/dataset {number}"))).unwrap()
 }
 
+fn tables(number: u32) -> Tables {
+    Tables::load(data(&format!("AutoSched/dataset {number}"))).unwrap()
+}
+
 fn tool_count(dataset: &Dataset) -> usize {
     dataset.tool_groups.iter().map(|group| group.tools.len()).sum()
 }
@@ -84,7 +88,7 @@ fn dataset_2_low_volume_high_mix() {
     let lengths: Vec<usize> = route_lengths(&dataset).iter().map(|(_, length)| *length).collect();
     assert_eq!(lengths, [521, 529, 583, 343, 242, 293, 353, 375, 384, 390]);
     assert_eq!(dataset.orders.len(), 167_129 + 2156);
-    assert_eq!(dataset.tables().wip.len(), 2156);
+    assert_eq!(tables(2).wip.len(), 2156);
     // The CQT study (Table 1) lists one more segment per product than the published data.
     assert_eq!(queue_time_counts(&dataset), [29, 38, 41, 25, 11, 27, 24, 20, 23, 26]);
 }
@@ -112,9 +116,10 @@ fn dataset_4_with_engineering_lots() {
 
     let route = &dataset.products[0].steps;
     // The initial WIP follows the releases in the orders.
-    let wip = WipRow::from_table(&dataset.tables().wip).unwrap();
+    let tables = tables(4);
+    let wip = WipRow::from_table(&tables.wip).unwrap();
     let row = wip.iter().position(|lot| lot.lot == "Init_Lot_1_1").unwrap();
-    let lot = &dataset.orders[dataset.tables().releases.len() + row];
+    let lot = &dataset.orders[tables.releases.len() + row];
     assert_eq!(route[lot.step.index()].name, "519");
 
     let delay = dataset.tool_groups.iter().find(|group| group.name == "Delay_32").unwrap();
@@ -146,12 +151,10 @@ fn route_3_mechanisms_are_read() {
 #[test]
 #[ignore = "needs the SMT2020 data"]
 fn edited_tables_change_the_dataset() {
-    let dataset = load(1);
-    let same = Dataset::from_tables("same", dataset.tables().clone()).unwrap();
-    assert_eq!(same.tables(), dataset.tables());
-    assert_eq!(same.orders.len(), dataset.orders.len());
+    let mut tables = tables(1);
+    let dataset = Dataset::from_tables("dataset 1", tables.clone()).unwrap();
+    assert_eq!(dataset.orders.len(), load(1).orders.len());
 
-    let mut tables = dataset.tables().clone();
     let mut groups = ToolGroupRow::from_table(&tables.tool_groups).unwrap();
     groups[0].tools += 1;
     groups[0].ranks = "fifo,priority".to_owned();
@@ -186,11 +189,11 @@ fn edited_tables_change_the_dataset() {
 #[test]
 #[ignore = "needs the SMT2020 data"]
 fn table_errors_name_the_table_and_row() {
-    let dataset = load(1);
+    let tables = tables(1);
     let error = |edit: &dyn Fn(&mut Tables)| {
-        let mut tables = dataset.tables().clone();
-        edit(&mut tables);
-        Dataset::from_tables("broken", tables).err().expect("the edit is refused").to_string()
+        let mut edited = tables.clone();
+        edit(&mut edited);
+        Dataset::from_tables("broken", edited).err().expect("the edit is refused").to_string()
     };
     let rule = error(&|tables| {
         let mut groups = ToolGroupRow::from_table(&tables.tool_groups).unwrap();

@@ -20,7 +20,8 @@ pub(super) fn parse(read: &mut dyn FnMut(&str) -> Result<Vec<u8>>) -> Result<Tab
     let mut sheets = |key: &str| -> Result<Vec<Sheet>> { options.files(key).into_iter().map(&mut sheet).collect() };
     let station_sheets = sheets("STATION_FILES")?;
     let product_sheets = sheets("PRODUCT_FILES")?;
-    let order_sheets = sheets("ORDER_FILES")?;
+    // The order files are by far the largest: their text is let go as soon as it is read into rows.
+    let (releases, wip) = orders(&sheets("ORDER_FILES")?, start_date)?;
     let setup_sheets = sheets("SETUP_FILES")?;
     let setup_group_sheets = sheets("SETUPGROUP_FILES")?;
     let transport_sheets = sheets("FROMTO_FILES")?;
@@ -42,7 +43,6 @@ pub(super) fn parse(read: &mut dyn FnMut(&str) -> Result<Vec<u8>>) -> Result<Tab
     let tool_groups = tool_groups(&station_sheets)?;
     let [downcal, pmcal, attach] = &calendar_sheets;
     let (breakdowns, maintenances) = downtimes(downcal, pmcal, attach)?;
-    let (releases, wip) = orders(&order_sheets, start_date)?;
     Ok(Tables {
         fab: FabRow::to_table(vec![FabRow { start_date: format_date(start_date) }]),
         min_runs: MinRunRow::to_table(min_runs(&setup_group_sheets, &station_sheets)?),

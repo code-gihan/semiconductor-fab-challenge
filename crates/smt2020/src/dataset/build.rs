@@ -34,7 +34,6 @@ pub(super) fn build(name: String, tables: Tables) -> Result<Data> {
     }
     Ok(Data {
         name,
-        tables,
         start_date,
         areas: names.areas.list,
         tool_groups,
