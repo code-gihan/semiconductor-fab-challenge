@@ -1,5 +1,7 @@
 // The research and code this project is built on. Titles, venues and authors are as published.
 
+import { site } from './site'
+
 export interface SourceItem {
   /** A year, or a short key for items that are not publications. */
   key: string
@@ -43,7 +45,7 @@ export const sources: Source[] = [
         key: 'Data',
         title: 'The SMT2020 datasets',
         note: 'Download page at FernUniversität in Hagen',
-        href: 'https://p2schedgen.fernuni-hagen.de/index.php/downloads/simulation',
+        href: site.smt2020Data,
       },
     ],
   },

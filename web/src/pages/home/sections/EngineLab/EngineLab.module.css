@@ -1,65 +1,4 @@
-.section {
-  padding: var(--section-gap) var(--margin) 0;
-}
-
-.column {
-  display: grid;
-  gap: 1.25rem;
-  max-width: 760px;
-  margin: 0 auto;
-}
-
-.column h2 {
-  font-size: var(--step-head);
-}
-
-.intro {
-  max-width: 56ch;
-}
-
-.panel {
-  display: grid;
-  margin-top: 1.5rem;
-  background: var(--surface);
-}
-
-/* The readout stacks from the top; the link to the port notes sits at its foot. */
-.demo {
-  display: flex;
-  flex-direction: column;
-  gap: 1.75rem;
-  padding: var(--pad);
-}
-
-.headline {
-  display: grid;
-  gap: 0.25rem;
-}
-
-.headline strong {
-  font: 700 var(--step-head) / 0.9 var(--font-display);
-  letter-spacing: -0.03em;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.unit,
-.figures dt {
-  color: var(--muted);
-  font-size: var(--step-small);
-}
-
-.figures {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem;
-}
-
-.figures dd {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
+/* The engine section's own readout parts; the rest comes from components/lab. */
 .bars {
   display: grid;
   gap: 4px;
@@ -90,67 +29,9 @@
   background: var(--accent);
 }
 
+/* The link to the port notes sits at the foot of the readout. */
 .notes {
   align-self: flex-start;
   margin-top: auto;
   font-size: var(--step-small);
-}
-
-.controls {
-  display: grid;
-  align-content: start;
-  gap: 2px;
-  padding: var(--pad);
-  background: var(--surface-2);
-}
-
-.control {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  min-height: 52px;
-  font-size: var(--step-small);
-}
-
-.control select,
-.control input {
-  width: 9.5rem;
-  min-height: 40px;
-  padding: 0 0.5rem;
-  border: 0;
-  border-radius: var(--radius);
-  background: var(--steel);
-  font-variant-numeric: tabular-nums;
-}
-
-.run {
-  margin-top: 1rem;
-  width: 100%;
-}
-
-.version {
-  margin-top: 0.75rem;
-  color: var(--muted);
-  font-size: var(--step-small);
-}
-
-.hint {
-  max-width: 56ch;
-  color: var(--muted);
-}
-
-.error {
-  color: #ff8a80;
-}
-
-@media (min-width: 760px) {
-  .panel {
-    grid-template-columns: 62fr 38fr;
-    min-height: 600px;
-  }
-
-  .control {
-    min-height: 44px;
-  }
 }

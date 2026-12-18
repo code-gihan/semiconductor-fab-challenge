@@ -1,5 +1,7 @@
 import { type FormEvent, useState } from 'react'
 import { CountUp } from '../../../../components/CountUp'
+import { millions, oneDecimal, whole } from '../../../../components/lab/format'
+import lab from '../../../../components/lab/lab.module.css'
 import { anchors, site } from '../../../../content/site'
 import { fillBar, riseIn } from '../../../../effects/motion'
 import { useAnimeScope } from '../../../../effects/useAnimeScope'
@@ -15,10 +17,6 @@ const LIST_LABELS: Record<EventListName, string> = {
   MListEventList: 'MList',
   MultiTierMListEventList: 'Multi-tier MList',
 }
-
-const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
-const oneDecimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
-const millions = (n: number) => `${oneDecimal.format(n / 1e6)} M`
 
 const eventsPerSecond = (r: RunResult) => r.executedEvents / Math.max(r.elapsedMs / 1_000, 1e-6)
 
@@ -55,32 +53,32 @@ export function EngineLab() {
   }
 
   return (
-    <section ref={ref} id={anchors.engine} className={styles.section} aria-labelledby="engine-title">
-      <div className={styles.column}>
+    <section ref={ref} id={anchors.engine} className={lab.section} aria-labelledby="engine-title">
+      <div className={lab.column}>
         <h2 id="engine-title">Run the engine</h2>
-        <p className={styles.intro} data-intro>
+        <p className={lab.intro} data-intro>
           des-engine is this project’s Rust port of SharpSim, compiled to WebAssembly. Here it runs
           the hold model, the classic benchmark for pending-event sets, in a background worker.
         </p>
 
-        <div className={styles.panel} data-panel>
-          <div className={styles.demo} aria-live="polite">
-            <div className={styles.headline}>
+        <div className={lab.panel} data-panel>
+          <div className={lab.readout} aria-live="polite">
+            <div className={lab.headline}>
               <strong>{result ? <CountUp value={eventsPerSecond(result)} format={millions} /> : '–'}</strong>
-              <span className={styles.unit}>events per second</span>
+              <span className={lab.unit}>events per second</span>
             </div>
-            <dl className={styles.figures}>
+            <dl className={lab.figures}>
               <div>
                 <dt>Executed events</dt>
-                <dd>{result ? <CountUp value={result.executedEvents} format={whole.format} /> : '–'}</dd>
+                <dd>{result ? <CountUp value={result.executedEvents} format={whole} /> : '–'}</dd>
               </div>
               <div>
                 <dt>Simulated time</dt>
-                <dd>{result ? `${whole.format(result.endTime)} s` : '–'}</dd>
+                <dd>{result ? `${whole(result.endTime)} s` : '–'}</dd>
               </div>
               <div>
                 <dt>Wall-clock time</dt>
-                <dd>{result ? `${oneDecimal.format(result.elapsedMs)} ms` : '–'}</dd>
+                <dd>{result ? `${oneDecimal(result.elapsedMs)} ms` : '–'}</dd>
               </div>
             </dl>
             <ul ref={barsRef} className={styles.bars} aria-label="Throughput of each event list with these settings">
@@ -110,8 +108,8 @@ export function EngineLab() {
             </a>
           </div>
 
-          <form className={styles.controls} onSubmit={submit}>
-            <label className={styles.control}>
+          <form className={lab.controls} onSubmit={submit}>
+            <label className={lab.control}>
               <span>Event list</span>
               <select value={eventList} onChange={(e) => setEventList(e.target.value as EventListName)}>
                 {EVENT_LISTS.map((name) => (
@@ -121,27 +119,27 @@ export function EngineLab() {
                 ))}
               </select>
             </label>
-            <label className={styles.control}>
+            <label className={lab.control}>
               <span>Events in flight</span>
               <select value={hold} onChange={(e) => setHold(Number(e.target.value))}>
                 {HOLD_OPTIONS.map((n) => (
                   <option key={n} value={n}>
-                    {whole.format(n)}
+                    {whole(n)}
                   </option>
                 ))}
               </select>
             </label>
-            <label className={styles.control}>
+            <label className={lab.control}>
               <span>Simulated seconds</span>
               <select value={endSeconds} onChange={(e) => setEndSeconds(Number(e.target.value))}>
                 {END_OPTIONS.map((n) => (
                   <option key={n} value={n}>
-                    {whole.format(n)}
+                    {whole(n)}
                   </option>
                 ))}
               </select>
             </label>
-            <label className={styles.control}>
+            <label className={lab.control}>
               <span>Seed</span>
               <input
                 type="number"
@@ -151,21 +149,21 @@ export function EngineLab() {
                 onChange={(e) => setSeed(Math.max(1, Math.trunc(e.target.valueAsNumber) || 1))}
               />
             </label>
-            <button type="submit" className={`button button-accent ${styles.run}`} disabled={!engineVersion || running}>
+            <button type="submit" className={`button button-accent ${lab.run}`} disabled={!engineVersion || running}>
               {running ? 'Running…' : engineVersion ? 'Run' : 'Loading engine…'}
             </button>
-            <p className={styles.version}>
+            <p className={lab.version}>
               {engineVersion ? `des-engine ${engineVersion}, WebAssembly` : 'Loading the engine…'}
             </p>
           </form>
         </div>
 
-        <p className={styles.hint} data-intro>
+        <p className={lab.hint} data-intro>
           Run each event list with the same settings to compare them. Everything is computed on
           your device.
         </p>
         {error && (
-          <p className={styles.error} role="alert">
+          <p className={lab.error} role="alert">
             {error}
           </p>
         )}

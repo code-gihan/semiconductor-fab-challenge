@@ -9,6 +9,7 @@ import styles from './Hero.module.css'
 const links = [
   { href: `#${anchors.decisions}`, label: 'What you decide' },
   { href: `#${anchors.stages}`, label: 'How it works' },
+  { href: `#${anchors.fab}`, label: 'Run the fab' },
   { href: `#${anchors.sources}`, label: 'Sources' },
   { href: site.repository, label: 'GitHub' },
 ]

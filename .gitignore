@@ -1,6 +1,9 @@
 # Rust
 target/
 
+# SMT2020 data: not redistributed here; the data tests read it from this folder
+/data/
+
 # wasm-bindgen output (generated from the Rust crate)
 pkg/
 

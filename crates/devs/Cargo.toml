@@ -1,0 +1,9 @@
+[package]
+name = "devs"
+version = "0.1.0"
+edition = "2024"
+description = "Classic DEVS models run on the des-engine discrete-event engine"
+publish = false
+
+[dependencies]
+des-engine = { path = "../des-engine" }

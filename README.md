@@ -12,10 +12,13 @@ In development. What runs today:
 
 - `des-engine`, a Rust port of the [SharpSim](https://github.com/kwoo-lee/SharpSim)
   discrete-event simulation library.
-- `sim-wasm`, its WebAssembly bindings, running in a Web Worker on the site.
-- The site, with a live benchmark of the engine's three pending-event sets.
+- `devs`, classic DEVS models run on des-engine, and `smt2020`, the SMT2020 production model built
+  with them.
+- `sim-wasm`, their WebAssembly bindings, running in Web Workers on the site.
+- The site, with a live benchmark of the engine's three pending-event sets, and the SMT2020 fab run
+  on a model folder the visitor chooses, with one of three lot-ranking strategies.
 
-Next: the SMT2020 production model and the SMAT2022 transport model, the rule editor
+Next: the SMAT2022 transport model, the rule editor
 ([JointJS](https://github.com/clientIO/joint) free edition, `@joint/core`), and the leaderboard.
 
 ## Layout
@@ -23,15 +26,18 @@ Next: the SMT2020 production model and the SMAT2022 transport model, the rule ed
 ```text
 crates/
   des-engine/     discrete-event simulation engine (SharpSim port)
-  sim-wasm/       wasm-bindgen bindings of the engine for the web app
+  devs/           DEVS atomic and coupled models on des-engine
+  smt2020/        the SMT2020 fab as DEVS models: data loading, models, reports
+  sim-wasm/       wasm-bindgen bindings of the engine and the fab for the web app
 docs/
   sharpsim-port.md  how the port maps to SharpSim
+  devs-smt2020.md   the DEVS layer, the SMT2020 model and how the site runs it
 web/              React + TypeScript app (Vite)
   src/
     pages/        one folder per page; each section in its own folder
-    components/   shared building blocks (frames, interface fragments, footer)
+    components/   shared building blocks (frames, interface fragments, footer, lab panels)
     effects/      anime.js motion recipes and the scope hook that reverts them
-    engine/       the Web Worker that runs the WASM engine, and its React hook
+    engine/       the Web Workers that run the WASM engine and fab, and their React hooks
     content/      site text, sources and photo credits
     styles/       design tokens and global styles
 .github/workflows/deploy.yml  builds and publishes the site to GitHub Pages
@@ -54,7 +60,7 @@ Prerequisites: stable Rust with the `wasm32-unknown-unknown` target, `wasm-bindg
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130
 
-cargo test --workspace          # engine tests
+cargo test --workspace          # engine, DEVS and fab tests
 cd web
 npm ci
 npm run dev                     # builds the WASM engine, then starts Vite
@@ -69,7 +75,10 @@ Every push to `main` runs the tests, builds the site and deploys it.
 - SharpSim by Kwanwoo Lee, MIT licence; its notice is kept in
   [`crates/des-engine/LICENSE-SharpSim`](crates/des-engine/LICENSE-SharpSim).
 - SMT2020 (Kopp, Hassoun, Kalir and Mönch) and SMAT2022 (Lee, Song, Chang and Park) are the
-  models the challenge will use; their data is not in this repository yet.
+  models the challenge uses. Their data is not in this repository: download SMT2020 from
+  [FernUniversität in Hagen](https://p2schedgen.fernuni-hagen.de/index.php/downloads/simulation)
+  and choose a model folder on the site, or put it in `data/SMT2020` for the data tests (see
+  [`docs/devs-smt2020.md`](docs/devs-smt2020.md)).
 - Photographs from Wikimedia Commons, credited by title, author and licence in
   [`web/src/content/photos.ts`](web/src/content/photos.ts) and in the site's footer.
 

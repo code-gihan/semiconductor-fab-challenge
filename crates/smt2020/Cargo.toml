@@ -1,0 +1,10 @@
+[package]
+name = "smt2020"
+version = "0.1.0"
+edition = "2024"
+description = "SMT2020 semiconductor fab simulation: DEVS models on the des-engine"
+publish = false
+
+[dependencies]
+des-engine = { path = "../des-engine" }
+devs = { path = "../devs" }

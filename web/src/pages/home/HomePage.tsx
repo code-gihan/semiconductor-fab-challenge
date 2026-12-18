@@ -1,5 +1,6 @@
 import { Decisions } from './sections/Decisions/Decisions'
 import { EngineLab } from './sections/EngineLab/EngineLab'
+import { FabLab } from './sections/FabLab/FabLab'
 import { Hero } from './sections/Hero/Hero'
 import { Sources } from './sections/Sources/Sources'
 import { Stages } from './sections/Stages/Stages'
@@ -13,6 +14,7 @@ export function HomePage() {
         <Decisions />
         <Stages />
         <EngineLab />
+        <FabLab />
         <Sources />
       </main>
     </>

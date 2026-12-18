@@ -1,5 +1,8 @@
-//! JavaScript bindings of the simulation engine. Built for `wasm32-unknown-unknown`, then turned into
-//! an ES module by `wasm-bindgen --target web` (see `web/package.json`).
+//! JavaScript bindings of the simulation engine and the SMT2020 fab. Built for
+//! `wasm32-unknown-unknown`, then turned into an ES module by `wasm-bindgen --target web` (see
+//! `web/package.json`).
+
+mod fab;
 
 use std::rc::Rc;
 
