@@ -11,15 +11,19 @@ pub(crate) const IN: Port = 0;
 
 /// Experimental frame: accumulates the lot observations behind the KPIs.
 ///
-/// All statistics are cumulative from time zero; the statistics of a window
-/// (e.g. after warm-up) are the difference of two snapshots. Times are summed
-/// exactly in integer milliseconds.
+/// All statistics are cumulative from time zero, except the WIP and the
+/// segments open past their deadline, which are counts at one time; the
+/// statistics of a window (e.g. after warm-up) are the difference of two
+/// snapshots. Times are summed exactly in integer milliseconds.
 pub(crate) struct Transducer {
     now: SimTime,
     /// Lot statistics by product and priority.
     pub lots: BTreeMap<(ProductId, u32), LotStatistics>,
-    /// Critical queue time statistics by product.
-    pub queue_times: Vec<QueueTimeStatistics>,
+    /// Critical queue time segments closed, by product.
+    closed: Vec<QueueTimeCounts>,
+    /// The deadlines of the open critical queue time segments by product,
+    /// each with the number of lots that have it.
+    open: Vec<BTreeMap<SimTime, u32>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -63,10 +67,47 @@ impl LotStatistics {
     }
 }
 
-/// Critical queue time segments completed by lots (CQT study, section 4.3).
+/// Critical queue time segments of a product (CQT study, section 4.3).
+///
+/// A segment closes when its exit step starts processing. One that is still
+/// open past its deadline is violated already, by the time since the
+/// deadline so far, so that holding a late lot for good does not hide its
+/// violation.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct QueueTimeStatistics {
-    pub completed: u64,
+    /// Segments closed: a count since time zero.
+    pub closed: QueueTimeCounts,
+    /// Segments open past their deadline: like the WIP, a count at one time.
+    pub overdue: QueueTimeCounts,
+}
+
+impl QueueTimeStatistics {
+    /// The statistics since `start`, an earlier state of the same statistics.
+    pub fn since(&self, start: &QueueTimeStatistics) -> QueueTimeStatistics {
+        QueueTimeStatistics { closed: self.closed.since(&start.closed), overdue: self.overdue.clone() }
+    }
+
+    /// The segments counted: those closed and those open past their
+    /// deadline. A window so counts each segment once: in the window it
+    /// closed in, or at the window's end if it is open past its deadline then.
+    pub fn counted(&self) -> QueueTimeCounts {
+        let (closed, overdue) = (&self.closed, &self.overdue);
+        QueueTimeCounts {
+            segments: closed.segments + overdue.segments,
+            violated: closed.violated + overdue.violated,
+            violated_by: std::array::from_fn(|i| closed.violated_by[i] + overdue.violated_by[i]),
+            violation: closed.violation + overdue.violation,
+            earliness: closed.earliness + overdue.earliness,
+        }
+    }
+}
+
+/// Critical queue time segments, those violated, and the summed violations
+/// and earliness, a segment on time adding no violation and a late one no
+/// earliness.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct QueueTimeCounts {
+    pub segments: u64,
     pub violated: u64,
     /// Violations longer than [`VIOLATION_THRESHOLDS`].
     pub violated_by: [u64; 3],
@@ -74,11 +115,26 @@ pub(crate) struct QueueTimeStatistics {
     pub earliness: i128,
 }
 
-impl QueueTimeStatistics {
-    /// The counts since `start`, an earlier state of the same statistics.
-    pub fn since(&self, start: &QueueTimeStatistics) -> QueueTimeStatistics {
-        QueueTimeStatistics {
-            completed: self.completed - start.completed,
+impl QueueTimeCounts {
+    /// Counts a segment whose exit step starts processing `late` after its
+    /// deadline; a negative `late` is early.
+    fn count(&mut self, late: SimTime) {
+        self.segments += 1;
+        if late > SimTime::ZERO {
+            self.violated += 1;
+            self.violation += i128::from(late.as_milliseconds());
+            for (count, threshold) in self.violated_by.iter_mut().zip(VIOLATION_THRESHOLDS) {
+                *count += u64::from(late > threshold);
+            }
+        } else {
+            self.earliness -= i128::from(late.as_milliseconds());
+        }
+    }
+
+    /// The counts since `start`, an earlier state of the same counts.
+    fn since(&self, start: &QueueTimeCounts) -> QueueTimeCounts {
+        QueueTimeCounts {
+            segments: self.segments - start.segments,
             violated: self.violated - start.violated,
             violated_by: std::array::from_fn(|i| self.violated_by[i] - start.violated_by[i]),
             violation: self.violation - start.violation,
@@ -95,8 +151,28 @@ impl Transducer {
         Transducer {
             now: SimTime::ZERO,
             lots: BTreeMap::new(),
-            queue_times: vec![QueueTimeStatistics::default(); products],
+            closed: vec![QueueTimeCounts::default(); products],
+            open: vec![BTreeMap::new(); products],
         }
+    }
+
+    /// The critical queue time statistics by product as of `now`: a segment
+    /// open past its deadline is violated by the time since.
+    pub fn queue_times_at(&self, now: SimTime) -> Vec<QueueTimeStatistics> {
+        let overdue = |open: &BTreeMap<SimTime, u32>| {
+            let mut overdue = QueueTimeCounts::default();
+            for (&deadline, &lots) in open.range(..now) {
+                for _ in 0..lots {
+                    overdue.count(now - deadline);
+                }
+            }
+            overdue
+        };
+        self.closed
+            .iter()
+            .zip(&self.open)
+            .map(|(closed, open)| QueueTimeStatistics { closed: closed.clone(), overdue: overdue(open) })
+            .collect()
     }
 
     /// The lot statistics as of `now`, with the WIP integrals brought up to date.
@@ -146,20 +222,17 @@ impl Atomic<FabMessage> for Transducer {
                 statistics.cycle_time_squared += cycle_time * cycle_time;
                 statistics.flow_factor += cycle_time as f64 / lot.raw_time.as_milliseconds() as f64;
             }
-            Record::QueueTime(record) => {
-                let statistics = &mut self.queue_times[record.product.index()];
-                let (waited, limit) = (record.waited(), record.window.limit);
-                statistics.completed += 1;
-                if waited > limit {
-                    let violation = waited - limit;
-                    statistics.violated += 1;
-                    statistics.violation += i128::from(violation.as_milliseconds());
-                    for (count, threshold) in statistics.violated_by.iter_mut().zip(VIOLATION_THRESHOLDS) {
-                        *count += u64::from(violation > threshold);
-                    }
-                } else {
-                    statistics.earliness += i128::from((limit - waited).as_milliseconds());
+            Record::QueueTimeOpened { product, window } => {
+                *self.open[product.index()].entry(window.deadline()).or_default() += 1;
+            }
+            Record::QueueTimeClosed { product, window, started } => {
+                let (open, deadline) = (&mut self.open[product.index()], window.deadline());
+                let lots = open.get_mut(&deadline).expect("a segment closes after it opened");
+                *lots -= 1;
+                if *lots == 0 {
+                    open.remove(&deadline);
                 }
+                self.closed[product.index()].count(started - deadline);
             }
         }
     }

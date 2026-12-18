@@ -3,7 +3,7 @@ use std::sync::Arc;
 use des_engine::SimTime;
 use devs::{Atomic, Outbox, Port};
 
-use super::{FabData, FabMessage, QueueTimeRecord, Record, streams};
+use super::{FabData, FabMessage, Record, streams};
 use crate::dataset::StepIndex;
 use crate::lot::{Lot, QueueTimeWindow};
 use crate::random::Random;
@@ -19,12 +19,12 @@ pub(crate) const RECORD: Port = 1;
 
 /// Manufacturing execution system: tracks each lot along its route.
 ///
-/// When a lot finished a step, the MES closes the critical queue time
-/// segment that ends at the step, opens the one that starts there, and saves
-/// a lot-to-lens dedication. The lot is then reworked with the step's rework
-/// probability (returning to the rework step), or proceeds to the next step;
-/// steps are skipped with the complement of their sampling probability, and
-/// a lot past its last step is complete. Decisions take no time, so the
+/// When a lot finished a step, the MES opens the critical queue time segment
+/// that starts there (the tool closed the one that ends there when it started
+/// processing the lot) and saves a lot-to-lens dedication. The lot is then
+/// reworked with the step's rework probability (returning to the rework
+/// step), or proceeds to the next step; steps are skipped with the complement
+/// of their sampling probability, and a lot past its last step is complete. Decisions take no time, so the
 /// model answers every input in a transient state (`ta = 0`).
 ///
 /// The MES also keeps the cycle time statistics of every step, which give
@@ -68,14 +68,14 @@ impl Mes {
 
     fn finish_step(&mut self, now: SimTime, mut lot: Lot) {
         let step = self.data.step(&lot);
-        if let Some(window) = lot.queue_time.filter(|window| window.until == lot.step) {
-            let record = QueueTimeRecord { product: lot.product, window, started: lot.processing.start };
-            self.pending.push((RECORD, FabMessage::Record(Record::QueueTime(record))));
-            lot.queue_time = None;
-        }
         if let Some(segment) = &step.queue_time {
+            // Segments do not overlap (the dataset checks it), so none is open.
+            debug_assert!(lot.queue_time.is_none(), "a segment opens inside another");
             let (from, until, limit) = (lot.step, segment.until, segment.limit);
-            lot.queue_time = Some(QueueTimeWindow { from, until, opened: lot.processing.finish, limit });
+            let window = QueueTimeWindow { from, until, opened: lot.processing.finish, limit };
+            lot.queue_time = Some(window);
+            let opened = Record::QueueTimeOpened { product: lot.product, window };
+            self.pending.push((RECORD, FabMessage::Record(opened)));
         }
         if let Some(target) = step.save_tool_for {
             lot.dedications.save(target, lot.processing.tool);

@@ -103,7 +103,7 @@ fn evaluate(strategy: &Path) -> Result<String, Box<dyn Error>> {
     let strategy = Strategy::from_json(&std::fs::read_to_string(strategy)?)?;
     let scenario = Scenario::ranked();
     let score = score_on(&scenario, &strategy)??;
-    let flows = score.cycle_time_days <= scenario.cycle_time_limit_days;
+    let flows = scenario.flows(&score);
     Ok(serde_json::to_string_pretty(&Evaluation { scenario, flows, score })? + "\n")
 }
 
@@ -119,13 +119,13 @@ fn enter(entry: &Path, leaderboard: &Path) -> Result<String, Box<dyn Error>> {
         return Err("the leaderboard was ranked on another scenario".into());
     }
     let result = result_in_words(&entry.score, board.scenario.seeds.len());
-    let clogs = if board.scenario.flows(&entry) {
+    let clogs = if board.scenario.flows(&entry.score) {
         String::new()
     } else {
         format!(
-            "\n\nThe mean cycle time is over the limit of {:.2} days, 1.2 times that of the SMT2020 rules: \
-             the fab clogs. It ranks after every strategy that keeps the fab flowing.",
-            board.scenario.cycle_time_limit_days
+            "\n\nThe fab held {:.0} lots on average, finished or not, over the limit of {}, 1.2 times what \
+             the SMT2020 rules hold: the fab clogs. It ranks after every strategy that keeps the fab flowing.",
+            entry.score.wip_mean_lots, board.scenario.wip_limit_lots
         )
     };
     let placement = board.enter(entry);
@@ -187,6 +187,7 @@ fn run(dataset: &Dataset, strategy: &Strategy, scenario: &Scenario, seed: u64) -
         seed,
         queue_time_violated_percent,
         queue_times: week.queue_times,
+        wip_mean_lots: first("wip_mean_lots"),
         cycle_time_days: first("cycle_time_mean_days"),
         on_time_percent: first("on_time_percent"),
     })
@@ -232,11 +233,11 @@ mod tests {
     /// Runs the SMT2020 rules on the ranked scenario.
     #[test]
     #[ignore = "takes a few minutes"]
-    fn the_cycle_time_limit_is_a_fifth_over_the_rules() {
+    fn the_wip_limit_is_a_fifth_over_the_rules() {
         let scenario = Scenario::ranked();
         let no_keys = Strategy::from_json(r#"{ "nodes": [], "keys": [] }"#).unwrap();
         let rules = score_on(&scenario, &no_keys).unwrap().unwrap();
         println!("{}", serde_json::to_string_pretty(&rules).unwrap());
-        assert_eq!((1.2 * rules.cycle_time_days * 100.0).round() / 100.0, scenario.cycle_time_limit_days);
+        assert_eq!((1.2 * rules.wip_mean_lots).round() as u64, scenario.wip_limit_lots);
     }
 }

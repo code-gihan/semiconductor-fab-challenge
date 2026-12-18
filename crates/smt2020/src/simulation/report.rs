@@ -6,7 +6,9 @@ use des_engine::SimTime;
 
 use super::{Run, Statistics};
 use crate::dataset::ProductId;
-use crate::model::{LotStatistics, QueueIntegral, ToolState, ToolStatistics, VIOLATION_THRESHOLDS};
+use crate::model::{
+    LotStatistics, QueueIntegral, QueueTimeCounts, QueueTimeStatistics, ToolState, ToolStatistics, VIOLATION_THRESHOLDS,
+};
 use crate::table::Table;
 
 pub(super) enum ToolLevel {
@@ -152,26 +154,25 @@ impl Run {
     }
 
     /// Critical queue time segments by product, as in the CQT study: over the
-    /// lots that completed a segment, the share of violations, of violations
-    /// longer than 1, 2 and 4 hours, the mean violation (AVL) and the mean
-    /// earliness (AONT), a lot on time adding no violation and a late lot no
-    /// earliness.
+    /// segments that lots closed and those still open past their deadline,
+    /// the share of violations, of violations longer than 1, 2 and 4 hours,
+    /// the mean violation (AVL) and the mean earliness (AONT), a segment on
+    /// time adding no violation and a late one no earliness.
     pub(super) fn queue_time_report(&self, window: &Statistics) -> Table {
         let products = &self.data.dataset.products;
-        let rows = &window.queue_times;
-        let values =
-            |value: &dyn Fn(&crate::model::QueueTimeStatistics) -> f64| rows.iter().map(value).collect::<Vec<_>>();
+        let rows: Vec<QueueTimeCounts> = window.queue_times.iter().map(QueueTimeStatistics::counted).collect();
+        let values = |value: &dyn Fn(&QueueTimeCounts) -> f64| rows.iter().map(value).collect::<Vec<_>>();
         let mut table = Table::new()
             .with("product", products.iter().map(|product| product.name.clone()).collect::<Vec<_>>())
-            .with("segments", rows.iter().map(|s| s.completed as i64).collect::<Vec<_>>())
-            .with("violated_percent", values(&|s| percent(s.violated as f64, s.completed as f64)));
+            .with("segments", rows.iter().map(|s| s.segments as i64).collect::<Vec<_>>())
+            .with("violated_percent", values(&|s| percent(s.violated as f64, s.segments as f64)));
         for (index, threshold) in VIOLATION_THRESHOLDS.iter().enumerate() {
             let name = format!("violated_{}h_percent", threshold.as_milliseconds() / SimTime::from_hours(1).as_milliseconds());
-            table = table.with(&name, values(&|s| percent(s.violated_by[index] as f64, s.completed as f64)));
+            table = table.with(&name, values(&|s| percent(s.violated_by[index] as f64, s.segments as f64)));
         }
         table
-            .with("violation_mean_hours", values(&|s| in_units(s.violation as f64 / s.completed as f64, SimTime::from_hours(1))))
-            .with("earliness_mean_hours", values(&|s| in_units(s.earliness as f64 / s.completed as f64, SimTime::from_hours(1))))
+            .with("violation_mean_hours", values(&|s| in_units(s.violation as f64 / s.segments as f64, SimTime::from_hours(1))))
+            .with("earliness_mean_hours", values(&|s| in_units(s.earliness as f64 / s.segments as f64, SimTime::from_hours(1))))
     }
 
     /// Every step that lots finished in the window: mean cycle time (from

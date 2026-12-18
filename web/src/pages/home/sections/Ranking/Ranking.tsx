@@ -16,15 +16,15 @@ interface Props {
 
 const weeks = (days: number) => whole(days / 7)
 
-const scenarioInWords = ({ dataset, days, warmupDays, seeds, cycleTimeLimitDays }: Scenario) =>
+const scenarioInWords = ({ dataset, days, warmupDays, seeds, wipLimitLots }: Scenario) =>
   `Every strategy runs ${dataset} for ${weeks(days)} weeks once with each of the seeds ${seeds.join(', ')}; ` +
   `the ${weeks(days - warmupDays)} weeks after a ${weeks(warmupDays)}-week warm-up are scored, and the score is ` +
   `the mean over the runs, ± their standard deviation. ` +
-  `The fab keeps flowing while its mean cycle time stays within ${twoDecimals(cycleTimeLimitDays)} days, ` +
-  `1.2 times that of the SMT2020 rules; strategies over the limit follow, the shortest cycle time first. ` +
+  `The fab keeps flowing while it holds at most ${whole(wipLimitLots)} lots on average, finished or not, ` +
+  `1.2 times what the SMT2020 rules hold; strategies over the limit follow, the fewest lots first. ` +
   `The ranking tool scores a strategy file on a computer the same way: see docs/strategy.md.`
 
-const COLUMNS = 7
+const COLUMNS = 8
 
 function EntryRow({ entry, rank, onOpen }: { entry: Entry; rank: number; onOpen: Props['onOpen'] }) {
   return (
@@ -39,6 +39,7 @@ function EntryRow({ entry, rank, onOpen }: { entry: Entry; rank: number; onOpen:
       <td>
         {twoDecimals(entry.queueTimeViolatedPercent)}% ± {twoDecimals(entry.queueTimeViolatedSd)}
       </td>
+      <td>{whole(entry.wipMeanLots)} lots</td>
       <td>{oneDecimal(entry.cycleTimeDays)} days</td>
       <td>{percent(entry.onTimePercent)}</td>
       <td>
@@ -66,8 +67,8 @@ export function Ranking({ strategy, onOpen }: Props) {
         <h2 id="ranking-title">Ranking</h2>
         <p className={lab.intro} data-intro>
           Submit your strategy and a GitHub Action runs it on the ranked scenario. Strategies that keep
-          the fab flowing rank first, by fewer queue-time violations, then by the shorter mean cycle
-          time. Each author keeps their best.
+          the fab flowing rank first, by fewer queue-time violations, then by the lower mean WIP. Each
+          author keeps their best.
         </p>
 
         <div className={styles.submit} data-panel>
@@ -96,6 +97,7 @@ export function Ranking({ strategy, onOpen }: Props) {
                         Author
                       </th>
                       <th scope="col">Queue times violated</th>
+                      <th scope="col">Mean WIP</th>
                       <th scope="col">Mean cycle time</th>
                       <th scope="col">On time</th>
                       <th scope="col">
@@ -112,7 +114,7 @@ export function Ranking({ strategy, onOpen }: Props) {
                     <tbody>
                       <tr>
                         <th scope="rowgroup" colSpan={COLUMNS} className={styles.clogged}>
-                          Over the cycle-time limit: the fab clogs
+                          Over the WIP limit: the fab clogs
                         </th>
                       </tr>
                       {clogged.map((entry, index) => (

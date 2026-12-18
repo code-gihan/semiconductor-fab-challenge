@@ -10,8 +10,8 @@ export interface Scenario {
   days: number
   warmupDays: number
   seeds: number[]
-  /** The longest mean cycle time of a fab that keeps flowing: over it, lots pile up. */
-  cycleTimeLimitDays: number
+  /** The most lots a fab that keeps flowing holds on average, finished or not: over it, lots pile up. */
+  wipLimitLots: number
 }
 
 /** A strategy's run with one seed. */
@@ -19,6 +19,7 @@ export interface Run {
   seed: number
   queueTimeViolatedPercent: number
   queueTimes: number
+  wipMeanLots: number
   cycleTimeDays: number
   onTimePercent: number
 }
@@ -34,8 +35,11 @@ export interface Entry {
   queueTimeViolatedPercent: number
   /** The sample standard deviation of the violations over the runs. */
   queueTimeViolatedSd: number
-  /** Critical queue time segments completed, over all the runs. */
+  /** Critical queue time segments counted, over all the runs. */
   queueTimes: number
+  /** Lots in the fab on average, finished or not: whether the fab flows. */
+  wipMeanLots: number
+  /** Of the lots that finished. */
   cycleTimeDays: number
   onTimePercent: number
   runs: Run[]
@@ -49,7 +53,7 @@ export interface Leaderboard {
 }
 
 /** Whether the fab kept flowing under the entry's strategy, as the ranking tool decides it. */
-export const flows = (scenario: Scenario, entry: Entry) => entry.cycleTimeDays <= scenario.cycleTimeLimitDays
+export const flows = (scenario: Scenario, entry: Entry) => entry.wipMeanLots <= scenario.wipLimitLots
 
 /** Reads the ranking once; it changes only when a strategy is ranked. */
 export function useLeaderboard() {

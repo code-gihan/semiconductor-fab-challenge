@@ -90,7 +90,8 @@ pub struct Week {
     pub wip: i64,
     pub released: u64,
     pub completed: u64,
-    /// Critical queue time segments that lots completed, and those violated.
+    /// Critical queue time segments counted, and those violated: those lots
+    /// closed, and those still open past their deadline.
     pub queue_times: u64,
     pub queue_time_violations: u64,
 }
@@ -208,14 +209,14 @@ impl Observer<FabMessage> for Progress {
     fn week_passed(&mut self, now: SimTime, network: &Network<FabMessage>) {
         let window = Statistics::of(now, network).since(self.baseline.as_ref());
         let lots = window.lots.values();
-        let queue_times = window.queue_times.iter();
+        let queue_times = window.queue_times.iter().map(QueueTimeStatistics::counted);
         let week = Week {
             time: now,
             wip: lots.clone().map(|statistics| statistics.wip).sum(),
             released: lots.clone().map(|statistics| statistics.released).sum(),
             completed: lots.map(|statistics| statistics.completed).sum(),
-            queue_times: queue_times.clone().map(|statistics| statistics.completed).sum(),
-            queue_time_violations: queue_times.map(|statistics| statistics.violated).sum(),
+            queue_times: queue_times.clone().map(|counted| counted.segments).sum(),
+            queue_time_violations: queue_times.map(|counted| counted.violated).sum(),
         };
         (self.on_week)(&week);
         self.weeks.push(week);
@@ -242,7 +243,7 @@ impl Statistics {
         Statistics {
             time: now,
             lots: transducer.lots_at(now),
-            queue_times: transducer.queue_times.clone(),
+            queue_times: transducer.queue_times_at(now),
             tools: network.models::<Equipment>().map(|tool| tool.statistics_at(now)).collect(),
             queues: network.models::<ToolGroup>().map(|group| group.queue_integral_at(now)).collect(),
             steps: network.models::<Mes>().next().expect("the fab has an MES").steps().to_vec(),

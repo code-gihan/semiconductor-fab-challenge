@@ -5,7 +5,7 @@ use des_engine::SimTime;
 use devs::{Atomic, Outbox, Port};
 
 use super::dispatch::Offer;
-use super::{FabData, FabMessage, Job, streams};
+use super::{FabData, FabMessage, Job, Record, streams};
 use crate::dataset::{Distribution, DowntimeKind, Interval, ProcessUnit, SetupId};
 use crate::lot::{Lot, Processing};
 use crate::random::Random;
@@ -17,6 +17,8 @@ pub(crate) const JOB: Port = 0;
 pub(crate) const STATUS: Port = 0;
 /// Output port: lots that finished the step.
 pub(crate) const DONE: Port = 1;
+/// Output port: critical queue time segments closed, for the transducer.
+pub(crate) const RECORD: Port = 2;
 
 /// What a tool is doing. When several activities overlap, as on cascading
 /// tools, the tool is in the first of them in this order.
@@ -263,9 +265,11 @@ impl Equipment {
         self.now = now;
     }
 
-    /// Completes a transition: starts a due maintenance on an empty tool,
-    /// updates the state and offers or withdraws the tool.
+    /// Completes a transition: closes the critical queue time segments of
+    /// the lots that started processing, starts a due maintenance on an empty
+    /// tool, updates the state and offers or withdraws the tool.
     fn settle(&mut self) {
+        self.close_queue_times();
         if !self.is_down()
             && !self.in_maintenance()
             && self.jobs.is_empty()
@@ -328,6 +332,21 @@ impl Equipment {
         self.last_finish = self.entry_free + rest;
         let unload_end = self.last_finish + spec.unload;
         self.jobs.push_back(Assigned { job, setup_end, load_end, start, finish: self.last_finish, unload_end });
+    }
+
+    /// A lot's critical queue time segment closes when the lot starts
+    /// processing at the segment's exit step.
+    fn close_queue_times(&mut self) {
+        let now = self.now;
+        for assigned in self.jobs.iter_mut().filter(|assigned| assigned.start <= now) {
+            for lot in assigned.job.lots_mut() {
+                if let Some(window) = lot.queue_time.filter(|window| window.until == lot.step) {
+                    let closed = Record::QueueTimeClosed { product: lot.product, window, started: assigned.start };
+                    self.outputs.push((RECORD, FabMessage::Record(closed)));
+                    lot.queue_time = None;
+                }
+            }
+        }
     }
 
     /// The job at the front leaves after unloading; its lots carry where and

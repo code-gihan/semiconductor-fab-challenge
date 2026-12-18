@@ -55,11 +55,11 @@ warm-up and weekly calls.
 | Model | Role |
 | --- | --- |
 | `Release` | releases the lots of each order on its schedule, and the initial WIP |
-| `Mes` | sends each lot to the tool group of its next step; rework, sampling, queue-time windows |
+| `Mes` | sends each lot to the tool group of its next step; rework, sampling, opens queue-time windows |
 | `Transport` | carries lots between locations with the dataset's travel times |
 | `ToolGroup` | the queue and the dispatcher: ranks the waiting lots and offers them to idle tools |
-| `Equipment` | one tool: setups, batching, cascading, load and unload, breakdowns and maintenance |
-| `Transducer` | lot and queue-time statistics |
+| `Equipment` | one tool: setups, batching, cascading, load and unload, breakdowns and maintenance; closes a lot's queue-time window when it starts processing the window's last step |
+| `Transducer` | lot and queue-time statistics; a window open past its deadline counts as violated |
 
 Random streams are xoshiro256++, one per model, all seeded from `Config::seed`, so a run is
 reproducible.
@@ -115,17 +115,17 @@ SMT2020_DATA="<folder with AutoSched/dataset 1..4>" cargo test --release -p smt2
 ### Check against an earlier implementation
 
 Dataset 1, 90 days, no warm-up, seeds 1 to 4: this port, then an earlier Rust implementation of
-the same model on its own DEVS kernel. The two differ only in how they break ties between
-simultaneous events.
+the same model on its own DEVS kernel. The two differ in how they break ties between simultaneous
+events, and only this port counts the segments still open past their deadline when the run ends.
 
 | Seed | Completed lots | Mean cycle time (days) | part_3 queue times violated |
 | --- | --- | --- | --- |
-| 1 | 5177 / 5223 | 29.14 / 29.36 | 15.47% / 16.84% |
-| 2 | 5263 / 5240 | 29.96 / 30.11 | 16.46% / 16.93% |
-| 3 | 5226 / 5256 | 29.91 / 29.90 | 16.53% / 16.03% |
-| 4 | 5096 / 5088 | 29.15 / 29.16 | 16.26% / 16.36% |
+| 1 | 5177 / 5223 | 29.14 / 29.36 | 15.53% / 16.84% |
+| 2 | 5263 / 5240 | 29.96 / 30.11 | 16.52% / 16.93% |
+| 3 | 5226 / 5256 | 29.91 / 29.90 | 16.63% / 16.03% |
+| 4 | 5096 / 5088 | 29.15 / 29.16 | 16.36% / 16.36% |
 
-Native, the 90 days take about 6.3 s for 26.7 million DEVS transitions.
+Native, the 90 days take about 6.7 s for 27.0 million DEVS transitions.
 
 ### The full SMT2020 cycle
 
@@ -135,19 +135,19 @@ example, Chrome the WebAssembly build in a worker:
 
 | Dataset | DEVS transitions | Native | Chrome | Native peak memory | WebAssembly memory |
 | --- | --- | --- | --- | --- | --- |
-| 1 HVLM | 435.6 million | 107 s | 134 s | 12 MiB | 9 MiB |
-| 2 LVHM | 376.6 million | 101 s | 130 s | 83 MiB | 77 MiB |
-| 3 HVLM_E | 490.3 million | 123 s | 157 s | 50 MiB | 56 MiB |
-| 4 LVHM_E | 477.0 million | 143 s | 186 s | 94 MiB | 86 MiB |
+| 1 HVLM | 439.9 million | 111 s | 149 s | 12 MiB | 9 MiB |
+| 2 LVHM | 380.1 million | 106 s | 130 s | 83 MiB | 77 MiB |
+| 3 HVLM_E | 495.2 million | 129 s | 157 s | 50 MiB | 56 MiB |
+| 4 LVHM_E | 481.5 million | 147 s | 186 s | 94 MiB | 86 MiB |
 
 - Native peak memory is the process's peak private bytes. WebAssembly memory only grows, so its
   size is the run's peak.
 - Both builds give the same transitions and the same reports to the last digit, so any run made in
   a browser can be repeated elsewhere.
+- The site carries dataset 1 only. Chrome last ran datasets 2 to 4 on 2026-12-18, when the site
+  could load them and the runs took about 1 % fewer transitions.
 - Loading the model sets the memory peak, not the run. The low-volume, high-mix datasets list
   about 200,000 lot releases. After loading, dataset 4 holds 13 MiB and its run 24 MiB.
-- Choosing another model on the site keeps the loaded one until the new one has loaded. With
-  dataset 4 both are held for a moment and memory reaches 112 MiB.
 - On-time delivery follows cycle time: it is 49 % (dataset 1) and 33 % (dataset 3), where the cycle
   time is longer than AutoSched's (below), and 97 % and 92 % for datasets 2 and 4.
 
@@ -204,14 +204,16 @@ the means of the five runs against Table 5 of the study:
 
 | Measure | BASE, study | BASE, this model | QTCR, study | QTCR, this model |
 | --- | --- | --- | --- | --- |
-| Segments violated | 17.5 % | 16.88 % (16.33 to 17.31) | 9.4 % | 10.11 % (9.64 to 10.62) |
-| Violated by over 1 / 2 / 4 hours | 15.6 / 14.1 / 11.7 % | 14.86 / 13.42 / 11.16 % | 7.7 / 6.5 / 4.8 % | 8.35 / 7.08 / 5.29 % |
-| Mean violation | 1.92 h | 1.91 h | 0.71 h | 0.80 h |
+| Segments violated | 17.5 % | 16.90 % (16.35 to 17.35) | 9.4 % | 10.13 % (9.67 to 10.63) |
+| Violated by over 1 / 2 / 4 hours | 15.6 / 14.1 / 11.7 % | 14.88 / 13.44 / 11.17 % | 7.7 / 6.5 / 4.8 % | 8.36 / 7.09 / 5.30 % |
+| Mean violation | 1.92 h | 1.92 h | 0.71 h | 0.81 h |
 | Mean earliness | 2.31 h | 2.12 h | 2.56 h | 2.32 h |
 | Mean cycle time | 37.7 days | 37.88 days | 37.5 days | 37.95 days |
 | On time | 92.7 % | 97.8 % | 93.4 % | 90.75 % |
 
-- Violations are counted over the lots that complete a segment. The mean violation and the mean
+- Violations are counted over the segments whose last step started processing in the measured
+  year, and those still open past their deadline at its end, violated by the time since (until
+  2026-12-19 these did not count; the figures were taken again). The mean violation and the mean
   earliness are taken over all of them: a lot that kept its time counts no violation, and one that
   broke it no earliness.
 - The study gives the cycle time and on-time share of regular lots, this model those of all lots.
@@ -233,7 +235,7 @@ download:
 cargo run --release -p smt2020 --example run -- "<SMT2020>/AutoSched/dataset 2/LVHM_Model" 730 365 1 base.json
 ```
 
-A run takes about 80 seconds.
+A run takes about 50 seconds.
 
 ## In the browser
 
@@ -248,7 +250,7 @@ onWeek)`, where `strategy` is the strategy's JSON. The worker ([`web/src/engine/
 Everything is driven by events: worker messages, input events, and a `ResizeObserver` for the
 chart's width. There is no polling and no timer.
 
-Measured on dataset 1, 13 weeks (27.1 million transitions): about 8.7 s, and 8 MB of WebAssembly
+Measured on dataset 1, 13 weeks (27.3 million transitions): about 9.0 s, and 8 MB of WebAssembly
 memory that stayed the same over repeated runs. The full cycle is measured
 above.
 

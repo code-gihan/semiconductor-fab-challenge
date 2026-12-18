@@ -2,21 +2,24 @@
 //!
 //! ```text
 //!  Release ──► Mes ──► Transport ──► Cell[k] ──┐   Cell[k] = ToolGroup k ⇄ Equipment k.1 … k.n
-//!               ▲ │                            │
-//!               │ └──► Transducer              │
+//!               ▲ │                         │  │
+//!               │ └──► Transducer ◄─────────┘  │   segments closed
 //!               └──────── finished lots ◄──────┘
 //! ```
 //!
 //! * [`Release`] releases lots at their order dates.
-//! * [`Mes`] tracks lots along their routes: critical queue time segments,
-//!   lot-to-lens dedications, sampling, rework and completion.
+//! * [`Mes`] tracks lots along their routes: critical queue time segments
+//!   opened, lot-to-lens dedications, sampling, rework and completion.
 //! * [`Transport`] delays lots by the travel time between tool group locations.
 //! * [`ToolGroup`] queues lots and dispatches them to its tools. The tool
 //!   groups read each other's queues from the [`Floor`].
 //! * [`Equipment`] sets up, loads, processes (table, cascade or batch) and
-//!   unloads, and is subject to breakdowns and preventive maintenance.
+//!   unloads, and is subject to breakdowns and preventive maintenance. A lot
+//!   that starts processing at the exit step of its critical queue time
+//!   segment closes the segment there.
 //! * [`Transducer`] is the experimental frame: lot releases and completions,
-//!   work in process and critical queue time violations.
+//!   work in process and critical queue time segments, from the MES and the
+//!   tools.
 
 mod dispatch;
 mod equipment;
@@ -45,7 +48,7 @@ pub(crate) use floor::Floor;
 pub(crate) use mes::{Mes, StepStatistics};
 pub(crate) use release::Release;
 pub(crate) use tool_group::{QueueIntegral, ToolGroup};
-pub(crate) use transducer::{LotStatistics, QueueTimeStatistics, Transducer, VIOLATION_THRESHOLDS};
+pub(crate) use transducer::{LotStatistics, QueueTimeCounts, QueueTimeStatistics, Transducer, VIOLATION_THRESHOLDS};
 pub(crate) use transport::Transport;
 
 /// The message type exchanged by all fab models.
@@ -81,6 +84,13 @@ impl Job {
         }
     }
 
+    pub fn lots_mut(&mut self) -> &mut [Lot] {
+        match self {
+            Job::Lot(lot) => std::slice::from_mut(lot),
+            Job::Batch(lots) => lots,
+        }
+    }
+
     /// The lot that determines the step of the job.
     pub fn first(&self) -> &Lot {
         &self.lots()[0]
@@ -96,21 +106,10 @@ pub(crate) enum Record {
     },
     /// A lot finished its route.
     Completed(Lot),
-    QueueTime(QueueTimeRecord),
-}
-
-/// A lot started processing at the exit step of its critical queue time segment.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct QueueTimeRecord {
-    pub product: ProductId,
-    pub window: QueueTimeWindow,
-    pub started: SimTime,
-}
-
-impl QueueTimeRecord {
-    pub fn waited(&self) -> SimTime {
-        self.started - self.window.opened
-    }
+    /// A lot finished processing the first step of a critical queue time segment.
+    QueueTimeOpened { product: ProductId, window: QueueTimeWindow },
+    /// A lot started processing at the exit step of its critical queue time segment.
+    QueueTimeClosed { product: ProductId, window: QueueTimeWindow, started: SimTime },
 }
 
 /// Static data shared by all atomic models of one simulation.
@@ -339,10 +338,12 @@ pub(crate) fn fab(data: &Arc<FabData>, seed: u64) -> Coupled<FabMessage> {
             cell.couple(tool_group, tool_group::assign_port(tool), equipment, equipment::JOB);
             cell.couple(equipment, equipment::STATUS, tool_group, tool_group::STATUS);
             cell.couple_output(equipment, equipment::DONE, CELL_DONE);
+            cell.couple_output(equipment, equipment::RECORD, CELL_RECORD);
         }
         let cell = root.add_coupled(cell);
         root.couple(transport, transport::to_tool_group(group), cell, CELL_ARRIVAL);
         root.couple(cell, CELL_DONE, mes, mes::FINISHED);
+        root.couple(cell, CELL_RECORD, transducer, transducer::IN);
     }
     root
 }
@@ -350,6 +351,7 @@ pub(crate) fn fab(data: &Arc<FabData>, seed: u64) -> Coupled<FabMessage> {
 /// Ports of a cell (tool group with its tools).
 const CELL_ARRIVAL: devs::Port = 0;
 const CELL_DONE: devs::Port = 0;
+const CELL_RECORD: devs::Port = 1;
 
 /// Stream numbers for the random generators: one per model and purpose.
 pub(crate) mod streams {

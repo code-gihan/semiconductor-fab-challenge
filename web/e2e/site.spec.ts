@@ -201,14 +201,15 @@ test.describe('the site', () => {
       nodes: [{ id: 'hot', formula: 'priority', at: [328, 24] }],
       keys: [{ by: 'hot', largest_first: true }],
     }
-    const run = (seed: number, violated: number, cycleTime: number) => ({
+    const run = (seed: number, violated: number, wip: number, cycleTime: number) => ({
       seed,
       queueTimeViolatedPercent: violated,
       queueTimes: 2061491,
+      wipMeanLots: wip,
       cycleTimeDays: cycleTime,
       onTimePercent: 76.51,
     })
-    const entry = (name: string, author: string, violated: number, cycleTime: number) => ({
+    const entry = (name: string, author: string, violated: number, wip: number, cycleTime: number) => ({
       name,
       author,
       issue: 7,
@@ -216,16 +217,20 @@ test.describe('the site', () => {
       queueTimeViolatedPercent: violated,
       queueTimeViolatedSd: 0.151,
       queueTimes: 5 * 2061491,
+      wipMeanLots: wip,
       cycleTimeDays: cycleTime,
       onTimePercent: 76.51,
-      runs: [1, 2, 3, 4, 5].map((seed) => run(seed, violated, cycleTime)),
+      runs: [1, 2, 3, 4, 5].map((seed) => run(seed, violated, wip, cycleTime)),
       strategy: ranked,
     })
     await page.route(LEADERBOARD, (route) =>
       route.fulfill({
         json: {
-          scenario: { dataset: 'HVLM_Model', days: 1456, warmupDays: 364, seeds: [1, 2, 3, 4, 5], cycleTimeLimitDays: 49.52 },
-          entries: [entry(ranked.name, 'someone', 6.853, 41.415), entry('Critical ratio', 'another', 2.65, 196.36)],
+          scenario: { dataset: 'HVLM_Model', days: 1456, warmupDays: 364, seeds: [1, 2, 3, 4, 5], wipLimitLots: 2833 },
+          entries: [
+            entry(ranked.name, 'someone', 6.853, 2366.2, 41.415),
+            entry('Critical ratio', 'another', 2.65, 11204.7, 196.36),
+          ],
         },
       }),
     )
@@ -243,15 +248,23 @@ test.describe('the site', () => {
       ranking.getByText(
         'Every strategy runs HVLM_Model for 208 weeks once with each of the seeds 1, 2, 3, 4, 5; the 156 weeks after a ' +
           '52-week warm-up are scored, and the score is the mean over the runs, ± their standard deviation. ' +
-          'The fab keeps flowing while its mean cycle time stays within 49.52 days, 1.2 times that of the SMT2020 rules; ' +
-          'strategies over the limit follow, the shortest cycle time first. ' +
+          'The fab keeps flowing while it holds at most 2,833 lots on average, finished or not, 1.2 times what the SMT2020 ' +
+          'rules hold; strategies over the limit follow, the fewest lots first. ' +
           'The ranking tool scores a strategy file on a computer the same way: see docs/strategy.md.',
       ),
     ).toBeVisible()
     const rows = ranking.getByRole('row')
-    await expect(rows).toHaveText([/^Rank/, /^1Hot lots first/, 'Over the cycle-time limit: the fab clogs', /^2Critical ratio/])
+    await expect(rows).toHaveText([/^Rank/, /^1Hot lots first/, 'Over the WIP limit: the fab clogs', /^2Critical ratio/])
     const row = rows.filter({ hasText: 'someone' })
-    await expect(row.getByRole('cell')).toHaveText([ranked.name, 'someone', '6.85% ± 0.15', '41.4 days', '76.5%', 'Open in the editor'])
+    await expect(row.getByRole('cell')).toHaveText([
+      ranked.name,
+      'someone',
+      '6.85% ± 0.15',
+      '2,366 lots',
+      '41.4 days',
+      '76.5%',
+      'Open in the editor',
+    ])
     await row.getByRole('button', { name: 'Open in the editor' }).click()
     await expect(titles(page.locator('#strategy'))).toHaveText(['Waiting lot', 'Free tool', 'Start order', 'hot'])
     await expect(page.locator('#fab').getByRole('heading', { name: `Your strategy: ${ranked.name}` })).toBeVisible()

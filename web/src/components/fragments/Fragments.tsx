@@ -162,7 +162,7 @@ export function Leaderboard() {
             <th>Rank</th>
             <th>Strategy</th>
             <th>QT violations</th>
-            <th>Cycle time</th>
+            <th>Mean WIP</th>
           </tr>
         </thead>
         <tbody>
@@ -205,8 +205,8 @@ export function RankKeys() {
         </div>
         <div className={styles.key}>
           <b>3</b>
-          <strong>Mean cycle time</strong>
-          <span>then shortest</span>
+          <strong>Mean WIP</strong>
+          <span>then lowest</span>
         </div>
       </div>
     </div>

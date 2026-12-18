@@ -190,34 +190,44 @@ violations over them beside it, so a difference smaller than that is read as the
 The five runs are kept in the entry.
 
 The fab has to keep flowing. A strategy that ignores setups or favours some lots for too long
-costs the tools capacity: lots arrive faster than the fab finishes them, and the mean cycle time
-grows without end. Such a fab completes fewer queue time segments, so its share of violated ones
-can look good while hardly a lot is on time. The limit is 1.2 times the mean cycle time of the
-SMT2020 rules on the scenario, 41.269 days over the five seeds: 49.52 days (`Scenario::ranked` in
+costs the tools capacity: lots arrive faster than the fab finishes them, and they pile up. Such a
+fab completes fewer queue time segments, so its share of violated ones can look good while hardly
+a lot is on time. Lots are released at a fixed rate, so by Little's law the mean number of lots in
+the fab, the mean WIP, is that rate times the mean time a lot stays in the fab, and it counts the
+lots that never finish, which the mean cycle time of the lots that finish leaves out: a strategy
+that stopped part_3 for good kept that cycle time at 21.4 days with seed 1, while the fab held
+27,196 lots on average. The limit is 1.2 times the mean WIP of the SMT2020 rules on the scenario,
+2,360.6 lots over the five seeds: 2,833 lots (`Scenario::ranked` in
 [`crates/ranking`](../crates/ranking); an ignored test runs the rules again to check it).
 
-1. Strategies whose mean cycle time stays within the limit rank first: by fewer critical queue
-   time segments violated, in percent of those completed, then by the shorter mean cycle time.
-2. The others follow, the shortest mean cycle time first, then by fewer violations.
+1. Strategies whose mean WIP stays within the limit rank first: by fewer critical queue time
+   segments violated, in percent of those counted, then by the lower mean WIP.
+2. The others follow, the lowest mean WIP first, then by fewer violations.
 3. Ties go to the earlier submission.
+
+A segment counts once its last step starts processing, violated if that is past its deadline. One
+still open past its deadline when the run ends counts as violated too, by the time since its
+deadline. Until 2026-12-19 it did not, and holding every late lot for good hid the violations: it
+scored 0.06 % within the old limit on the cycle time; counted, it scores 3.68 % with 29,282 lots in
+the fab. The scores below were taken again.
 
 Each author keeps their best entry.
 
-| Strategy | Queue times violated | Mean cycle time | On time | Rank |
-| --- | --- | --- | --- | --- |
-| Queue-time critical ratio with a stop | 6.31 % ± 0.05 | 41.3 days | 78.5 % | 1 |
-| Queue-time critical ratio | 7.05 % ± 0.15 | 41.3 days | 78.6 % | 2 |
-| SMT2020 rules | 16.10 % ± 0.45 | 41.3 days | 63.1 % | 3 |
-| Apparent tardiness cost | 13.02 % ± 0.26 | 53.6 days | 0.3 % | 4, over the limit |
-| Hot lots first, then first come | 12.14 % ± 0.33 | 75.0 days | 1.7 % | 5, over the limit |
-| Queue-time slack (hot lots, then `queue_time_left_hours` − `queue_time_work_hours`) | 5.58 % ± 0.20 | 76.2 days | 1.6 % | 6, over the limit |
-| Critical ratio | 2.62 % ± 0.03 | 195.0 days | 3.0 % | 7, over the limit |
+| Strategy | Queue times violated | Mean WIP | Mean cycle time | On time | Rank |
+| --- | --- | --- | --- | --- | --- |
+| Queue-time critical ratio with a stop | 6.31 % ± 0.05 | 2,364 lots | 41.3 days | 78.5 % | 1 |
+| Queue-time critical ratio | 7.05 % ± 0.15 | 2,364 lots | 41.3 days | 78.6 % | 2 |
+| SMT2020 rules | 16.10 % ± 0.45 | 2,361 lots | 41.3 days | 63.1 % | 3 |
+| Apparent tardiness cost | 13.03 % ± 0.26 | 3,069 lots | 53.6 days | 0.3 % | 4, over the limit |
+| Hot lots first, then first come | 12.14 % ± 0.33 | 4,324 lots | 75.0 days | 1.7 % | 5, over the limit |
+| Queue-time slack (hot lots, then `queue_time_left_hours` − `queue_time_work_hours`) | 5.58 % ± 0.20 | 4,399 lots | 76.2 days | 1.6 % | 6, over the limit |
+| Critical ratio | 2.62 % ± 0.03 | 11,727 lots | 195.0 days | 3.0 % | 7, over the limit |
 
 The templates and one more strategy, scored as the Action scores them. Ranked by violations alone,
 the critical ratio, whose fab clogs, would come first. The stop, a hold at the first step of a
 segment while the segment's tool groups have more than one lot per tool waiting, takes a tenth of
-the violations off the queue-time critical ratio at the same cycle time; a threshold of 2 gives
-6.38 % ± 0.16.
+the violations off the queue-time critical ratio with the same WIP; a threshold of 2 gives
+6.33 % ± 0.23.
 
 ### Scoring on a computer
 
@@ -232,14 +242,15 @@ It prints the scenario, whether the fab keeps flowing, the score and every run a
 
 ```json
 {
-  "scenario": { "dataset": "HVLM_Model", "days": 1456, "warmupDays": 364, "seeds": [1, 2, 3, 4, 5], "cycleTimeLimitDays": 49.52 },
+  "scenario": { "dataset": "HVLM_Model", "days": 1456, "warmupDays": 364, "seeds": [1, 2, 3, 4, 5], "wipLimitLots": 2833 },
   "flows": true,
-  "queueTimeViolatedPercent": 7.045937677073182,
-  "queueTimeViolatedSd": 0.15048234201269356,
-  "queueTimes": 10303864,
+  "queueTimeViolatedPercent": 7.046786335700493,
+  "queueTimeViolatedSd": 0.15017019809508092,
+  "queueTimes": 10303986,
+  "wipMeanLots": 2363.697335768031,
   "cycleTimeDays": 41.325337479795834,
   "onTimePercent": 78.62842191050885,
-  "runs": [{ "seed": 1, "queueTimeViolatedPercent": 6.853049564611245, "queueTimes": 2061491, "cycleTimeDays": 41.41534224293451, "onTimePercent": 76.5120742043819 }, …]
+  "runs": [{ "seed": 1, "queueTimeViolatedPercent": 6.853113338290886, "queueTimes": 2061501, "wipMeanLots": 2369.1553740009413, "cycleTimeDays": 41.41534224293451, "onTimePercent": 76.5120742043819 }, …]
 }
 ```
 

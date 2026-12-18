@@ -376,11 +376,12 @@ fn setup_avoidance_completes_the_minimum_run() {
     assert_eq!(setups_with("rule_HotLotFIRST"), 3);
 }
 
-#[test]
-fn critical_queue_time_is_measured_from_process_end_to_process_start() {
-    // Step 1 ends at 11 for both lots; at step 2 A starts at 13 and B, after
-    // A, at 115: B exceeds the 1 hour limit by 44 min, A is 58 min early.
-    let dataset = model(&[
+/// Two lots through a critical queue time segment of 1 hour from step 1
+/// (10 min, two tools) to step 2 (100 min, one tool), loading and unloading
+/// 1 min each. Step 1 ends at 11 for both lots, so both are due at step 2 by
+/// 71; A starts there at 13 and is unloaded at 114.
+fn queue_time_model() -> Dataset {
+    model(&[
         (
             "tool.txt",
             &format!(
@@ -392,13 +393,42 @@ fn critical_queue_time_is_measured_from_process_end_to_process_start() {
             "ROUTE,STEP,STNFAM,PTIME,PTUNITS,PTPER,STEP_CQT,CQT\nr,1,G1,10,min,per_lot,2,1\nr,2,G2,100,min,per_lot,,",
         ),
         ("order.txt", &orders(&[("A", "p", 0), ("B", "p", 0)])),
-    ]);
-    let simulator = simulate(&dataset, minutes(300));
-    let network = simulator.network();
-    let statistics = &transducer(&network).queue_times[0];
-    assert_eq!((statistics.completed, statistics.violated), (2, 1));
-    assert_eq!(statistics.violation, i128::from(minutes(44).as_milliseconds()));
-    assert_eq!(statistics.earliness, i128::from(minutes(58).as_milliseconds()));
+    ])
+}
+
+/// The segments counted by the end of the run, as a window from time zero counts them.
+fn queue_times_counted(run: &Run) -> QueueTimeCounts {
+    transducer(&run.network()).queue_times_at(run.end())[0].counted()
+}
+
+fn milliseconds(time: SimTime) -> i128 {
+    i128::from(time.as_milliseconds())
+}
+
+#[test]
+fn critical_queue_time_is_measured_from_process_end_to_process_start() {
+    // B starts at step 2 after A, at 115: B exceeds the limit by 44 min, A is 58 min early.
+    let counted = queue_times_counted(&simulate(&queue_time_model(), minutes(300)));
+    assert_eq!((counted.segments, counted.violated), (2, 1));
+    assert_eq!(counted.violation, milliseconds(minutes(44)));
+    assert_eq!(counted.earliness, milliseconds(minutes(58)));
+}
+
+#[test]
+fn a_lot_held_past_its_deadline_counts_as_violated() {
+    // Lots late for step 2 are held there for good, so B never starts. At
+    // 100, A, though still processing, closed its segment on time when it
+    // started, and B is violated by the 29 min since its deadline; at 300,
+    // by 229 min.
+    let json = r#"{ "nodes": [{ "id": "late", "formula": "queue_time_left_hours < 0" }], "keys": [], "hold": "late" }"#;
+    let strategy = Strategy::from_json(json).unwrap();
+    for (end, violation, over_1_2_4_hours) in [(100, 29, [0, 0, 0]), (300, 229, [1, 1, 0])] {
+        let counted = queue_times_counted(&simulate_by(&queue_time_model(), Some(&strategy), minutes(end)));
+        assert_eq!((counted.segments, counted.violated), (2, 1), "at {end}");
+        assert_eq!(counted.violation, milliseconds(minutes(violation)), "at {end}");
+        assert_eq!(counted.violated_by, over_1_2_4_hours, "at {end}");
+        assert_eq!(counted.earliness, milliseconds(minutes(58)), "at {end}");
+    }
 }
 
 #[test]
