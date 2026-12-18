@@ -1,0 +1,118 @@
+.section {
+  position: relative;
+  padding: var(--section-gap) var(--margin) 0;
+}
+
+.section h2 {
+  font-size: var(--step-head);
+  margin-bottom: 2rem;
+}
+
+.stages {
+  display: grid;
+  gap: 28px;
+}
+
+.stage {
+  display: grid;
+  gap: 1rem;
+}
+
+.tile {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: var(--pad);
+}
+
+.stage:nth-child(1) .tile {
+  height: 34vw;
+}
+
+.stage:nth-child(2) .tile {
+  height: 46vw;
+  padding: 0;
+}
+
+.stage:nth-child(3) .tile {
+  height: 62vw;
+}
+
+.tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tile > [data-ui] {
+  max-width: 34rem;
+}
+
+.accent {
+  background: var(--accent);
+}
+
+.steel {
+  background: var(--steel);
+}
+
+.light {
+  background: var(--light);
+}
+
+.caption {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.caption h3 {
+  font: 600 var(--step-lead) / 1.2 var(--font-text);
+  letter-spacing: 0;
+}
+
+.caption p {
+  max-width: 36ch;
+}
+
+/*
+ * Desktop: three tiles in one row, bottom-aligned, each larger than the one before. The heading
+ * sits in the empty ground above the two smaller tiles, level with the top of the tallest.
+ */
+@media (min-width: 1080px) {
+  .section h2 {
+    position: absolute;
+    left: var(--margin);
+    max-width: 58%;
+    margin: 0;
+  }
+
+  .stages {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    align-items: end;
+    gap: var(--gap);
+  }
+
+  .stage:nth-child(1) {
+    grid-column: 1 / 4;
+  }
+
+  .stage:nth-child(2) {
+    grid-column: 4 / 8;
+  }
+
+  .stage:nth-child(3) {
+    grid-column: 8 / 13;
+  }
+
+  .stage:nth-child(1) .tile {
+    height: 30vh;
+  }
+
+  .stage:nth-child(2) .tile {
+    height: 44vh;
+  }
+
+  .stage:nth-child(3) .tile {
+    height: 60vh;
+  }
+}

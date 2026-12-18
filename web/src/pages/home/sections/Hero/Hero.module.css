@@ -1,0 +1,151 @@
+/* Phone and tablet: the panel leads, and the board's photographs follow in two or three columns. */
+.hero {
+  display: grid;
+  gap: var(--gap);
+  padding: var(--margin) var(--margin) 0;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.25rem;
+  padding: var(--pad);
+  background: var(--light);
+  color: var(--light-ink);
+}
+
+.panel h1 {
+  margin-top: auto;
+  font-size: var(--step-display);
+  line-height: 0.92;
+  letter-spacing: -0.04em;
+}
+
+.lead {
+  max-width: 34ch;
+  font-size: var(--step-lead);
+  line-height: 1.3;
+}
+
+.status {
+  color: var(--light-muted);
+}
+
+.action {
+  min-width: min(100%, 15rem);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 1.25rem;
+  font-weight: 600;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+
+.stack {
+  display: contents;
+}
+
+.board figure {
+  aspect-ratio: 4 / 5;
+}
+
+/* The signature picture leads the narrow board across its full width. */
+.board figure:has([data-signature]) {
+  grid-column: 1 / -1;
+  aspect-ratio: 5 / 4;
+}
+
+/* The facts need the wide board's room; a narrow board keeps its photographs only. */
+@media (width < 1080px) {
+  .board [data-frame='fact'] {
+    display: none;
+  }
+}
+
+@media (min-width: 640px) {
+  .board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* It spans two columns and takes its height from the photograph beside it. */
+  .board figure:has([data-signature]) {
+    grid-column: span 2;
+    aspect-ratio: auto;
+    contain: size;
+  }
+}
+
+/*
+ * Desktop: one sheet at least the height of the screen. Six columns of frames, each column shifted
+ * up by its own offset so no rows line up, and the panel fills the middle columns below one row of
+ * frames. The sheet grows rather than clip the panel on a short screen.
+ */
+@media (min-width: 1080px) {
+  .hero {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-rows: max(28svh, 16rem) 1fr;
+    grid-template-areas:
+      'a b . . . f'
+      'a b p p p f';
+    min-height: max(100svh, 680px);
+    padding-bottom: var(--margin);
+    overflow: hidden;
+  }
+
+  .panel {
+    grid-area: p;
+  }
+
+  .board {
+    display: contents;
+  }
+
+  .board figure {
+    aspect-ratio: auto;
+  }
+
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    grid-row: 1 / -1;
+    height: calc(100% + var(--offset));
+    margin-top: calc(var(--offset) * -1);
+  }
+
+  .stack > :first-child {
+    flex: 3;
+  }
+
+  .stack > :last-child {
+    flex: 2;
+  }
+
+  .top {
+    grid-row: 1;
+    grid-column: var(--col);
+    height: calc(100% + var(--offset));
+    margin-top: calc(var(--offset) * -1);
+  }
+}
+
+/* A short desktop screen drops the row above the panel, so the title and the action stay in view. */
+@media (min-width: 1080px) and (max-height: 839px) {
+  .hero {
+    grid-template-rows: 1fr;
+    grid-template-areas: 'a b p p p f';
+  }
+
+  .top {
+    display: none;
+  }
+}

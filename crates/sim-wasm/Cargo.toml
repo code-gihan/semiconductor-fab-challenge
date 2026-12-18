@@ -1,0 +1,15 @@
+[package]
+name = "sim-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "JavaScript bindings of the simulation engine for the web app"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+des-engine = { path = "../des-engine" }
+# Pinned: the wasm-bindgen CLI that generates the JS glue must be this exact version
+# (web/package.json and .github/workflows/deploy.yml use the same one).
+wasm-bindgen = "=0.2.130"

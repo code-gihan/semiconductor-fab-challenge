@@ -1,0 +1,218 @@
+/*
+ * The interface language of the challenge's own tools, drawn at true size. Fragments are pieces of
+ * the product (data-ui), so the borders and small labels of an application are at home here.
+ */
+.ui {
+  width: 100%;
+  font: 400 0.875rem / 1.4 var(--font-text);
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--steel);
+  font-weight: 600;
+}
+
+.bar span:last-child {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+  padding: 0.6rem 1rem;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--steel); /* taste-skill-ignore: data-ui table row */
+}
+
+.table th {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.picked td {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.list {
+  display: grid;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.7rem 1rem;
+  border-bottom: 1px solid var(--steel); /* taste-skill-ignore: data-ui table row */
+  font-variant-numeric: tabular-nums;
+}
+
+.row span:nth-child(2) {
+  color: var(--muted);
+}
+
+.row.chosen {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.row.chosen span:nth-child(2) {
+  color: inherit;
+}
+
+.body {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+.track {
+  height: 14px;
+  background: var(--steel);
+}
+
+.fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.split {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline {
+  display: flex;
+  gap: 4px;
+  height: 56px;
+}
+
+.timeline span {
+  display: flex;
+  align-items: center;
+  padding: 0 0.75rem;
+  white-space: nowrap;
+  background: var(--steel);
+}
+
+.timeline .change {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.choice {
+  display: flex;
+  gap: 4px;
+}
+
+.choice span {
+  flex: 1;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--steel); /* taste-skill-ignore: data-ui control */
+}
+
+.choice .on {
+  background: var(--light);
+  color: var(--light-ink);
+  border-color: var(--light);
+  font-weight: 600;
+}
+
+.flow {
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+  padding: 1.25rem 1rem;
+}
+
+.node {
+  position: relative;
+  padding: 0.6rem 0.9rem;
+  background: var(--steel);
+  border: 1px solid #444; /* taste-skill-ignore: data-ui flowchart block */
+}
+
+.node + .node::before,
+.branches::before {
+  content: '';
+  position: absolute;
+  left: 1.25rem;
+  top: -19px;
+  height: 18px;
+  border-left: 2px solid var(--muted);
+}
+
+.decision {
+  background: var(--light);
+  color: var(--light-ink);
+  border-color: var(--light);
+  font-weight: 600;
+}
+
+.branches {
+  position: relative;
+  display: flex;
+  gap: 10px;
+}
+
+.branches .node::before {
+  display: none;
+}
+
+.yes {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.keys {
+  display: grid;
+  gap: 4px;
+  padding: 1rem;
+}
+
+.key {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.7rem 0.9rem;
+  background: var(--steel);
+}
+
+.key strong {
+  font-weight: 600;
+}
+
+.key span:last-child {
+  color: var(--muted);
+}
+
+.key b {
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  background: var(--accent);
+  color: var(--accent-ink);
+}

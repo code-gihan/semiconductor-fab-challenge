@@ -1,0 +1,59 @@
+.section {
+  padding: var(--section-gap) var(--margin) 0;
+}
+
+.section h2 {
+  font-size: var(--step-head);
+  margin-bottom: 56px;
+}
+
+.grid {
+  display: grid;
+  gap: 6px;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2rem;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.text {
+  display: grid;
+  gap: 0.5rem;
+  padding: var(--pad);
+}
+
+.text h3 {
+  font: 600 var(--step-lead) / 1.2 var(--font-text);
+  letter-spacing: 0;
+}
+
+.text p {
+  max-width: 38ch;
+}
+
+/* Fragments keep their true size and run off the cell's right edge, so every line keeps its start. */
+.fragment {
+  width: max(100%, 26rem);
+  margin-left: var(--pad);
+}
+
+@media (min-width: 1080px) {
+  .grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--gap);
+  }
+
+  .cell {
+    height: 440px;
+  }
+
+  /* The checkerboard: in the second, fourth and sixth cells the fragment comes first. */
+  .cell:nth-child(even) {
+    flex-direction: column-reverse;
+  }
+}

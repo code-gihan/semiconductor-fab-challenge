@@ -1,0 +1,11 @@
+[package]
+name = "des-engine"
+version = "0.1.0"
+edition = "2024"
+description = "Discrete-event simulation engine, a Rust port of SharpSim"
+publish = false
+
+[dependencies]
+log = "0.4"
+# std::time::Instant panics on wasm32-unknown-unknown; web-time uses performance.now() there.
+web-time = "1.1"

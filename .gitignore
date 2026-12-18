@@ -1,7 +1,7 @@
 # Rust
 target/
 
-# wasm-pack output (generated from the Rust crate)
+# wasm-bindgen output (generated from the Rust crate)
 pkg/
 
 # Node / Vite
@@ -26,3 +26,9 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Claude desktop app preview servers
+.claude/launch.json
+
+# design-taste-frontend working files
+.taste-skill/

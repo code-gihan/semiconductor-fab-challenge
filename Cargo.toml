@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["crates/des-engine", "crates/sim-wasm"]
+
+# Speed first: the engine runs the simulations in the browser.
+[profile.release]
+lto = true
+codegen-units = 1

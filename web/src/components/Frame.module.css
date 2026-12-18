@@ -1,0 +1,84 @@
+.frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.media,
+.fact {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 900ms var(--ease-out);
+}
+
+.frame:hover .media img {
+  transform: scale(1.04);
+}
+
+/* The signature picture is moved by anime.js; hovering it must not fight that. */
+.media[data-signature] img {
+  transition: none;
+}
+
+.frame:hover .media[data-signature] img {
+  transform: none;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding: var(--pad);
+}
+
+.fact strong {
+  font: 700 var(--step-head) / 0.88 var(--font-display);
+  letter-spacing: -0.04em;
+}
+
+.fact span {
+  max-width: 24ch;
+  font-size: var(--step-body);
+  line-height: 1.4;
+}
+
+.strip {
+  flex: none;
+  height: 28px;
+  padding: 0 0.625rem;
+  line-height: 28px;
+  overflow: hidden;
+  font-size: var(--step-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.accent {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.light {
+  background: var(--light);
+  color: var(--light-ink);
+}
+
+.steel {
+  background: var(--steel);
+  color: var(--ink);
+}
+
+.muted {
+  background: #8f8f8f;
+  color: var(--light-ink);
+}

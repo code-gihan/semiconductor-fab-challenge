@@ -1,0 +1,138 @@
+.section {
+  padding: var(--section-gap) var(--margin) 0;
+}
+
+.head {
+  display: grid;
+  gap: 1.5rem;
+  margin-bottom: 56px;
+}
+
+.head h2 {
+  font-size: var(--step-head);
+}
+
+.soft {
+  display: block;
+  color: var(--muted);
+}
+
+.body {
+  display: grid;
+  gap: 1rem;
+}
+
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px 0;
+  background: var(--bg);
+}
+
+.tab {
+  display: grid;
+  align-content: center;
+  gap: 0.1rem;
+  min-height: 64px;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-out);
+}
+
+.tab:hover {
+  background: var(--steel);
+}
+
+.tab span:first-child {
+  font-weight: 600;
+}
+
+.tab span:last-child {
+  font-size: var(--step-small);
+  color: var(--muted);
+}
+
+.tab[aria-selected='true'] {
+  background: var(--light);
+  color: var(--light-ink);
+}
+
+.tab[aria-selected='true'] span:last-child {
+  color: var(--light-muted);
+}
+
+.bands {
+  display: grid;
+  gap: 4px;
+}
+
+.band {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1rem;
+  background: var(--surface);
+}
+
+.band:nth-child(even) {
+  background: var(--surface-2);
+}
+
+.key {
+  font: 600 var(--step-lead) / 1.2 var(--font-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.what {
+  display: grid;
+  gap: 0.15rem;
+  font-weight: 600;
+}
+
+.note {
+  font-weight: 400;
+  font-size: var(--step-small);
+  color: var(--muted);
+}
+
+.people {
+  font-size: var(--step-small);
+}
+
+@media (min-width: 1080px) {
+  .head {
+    grid-template-columns: 1fr auto;
+    align-items: end;
+  }
+
+  .body {
+    grid-template-columns: 150px 1fr;
+    gap: 40px;
+    align-items: start;
+  }
+
+  .tabs {
+    position: static;
+    grid-template-columns: 1fr;
+    padding: 0;
+  }
+
+  .band {
+    grid-template-columns: 7rem 1fr 16rem;
+    align-items: center;
+    gap: 1.5rem;
+    min-height: 76px;
+    padding: 0.75rem 1.25rem;
+  }
+
+  .people {
+    text-align: right;
+  }
+}
